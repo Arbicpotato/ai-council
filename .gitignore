@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+.amp/
+runs/
+backups/
+.env*
+*.local.json
+workspace.txt
+models.json
