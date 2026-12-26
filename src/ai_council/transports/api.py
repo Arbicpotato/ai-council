@@ -1,0 +1,303 @@
+"""Standard HTTP LLM transport supporting Anthropic and OpenAI-compatible endpoints."""
+
+from __future__ import annotations
+
+import math
+import os
+import time
+import uuid
+from typing import Self
+from urllib.parse import urlsplit
+
+import httpx
+
+from .base import (
+    TransportError,
+    TransportRequest,
+    TransportResponse,
+    TransportTimeoutError,
+    check_prompt_budget,
+)
+
+_ANTHROPIC_VERSION = "2023-06-01"
+_ANTHROPIC_DEFAULT_MAX_TOKENS = 8192
+_ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
+_OPENAI_COMPLETIONS_URL = "https://api.openai.com/v1/chat/completions"
+_OPENROUTER_COMPLETIONS_URL = "https://openrouter.ai/api/v1/chat/completions"
+_GOOGLE_COMPLETIONS_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+_OLLAMA_DEFAULT_HOST = "http://localhost:11434"
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _is_local_url(url: str) -> bool:
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return False
+    return host in _LOCAL_HOSTS
+
+
+def _ollama_completions_url() -> str:
+    host = os.environ.get("OLLAMA_HOST", "").strip()
+    if not host:
+        return f"{_OLLAMA_DEFAULT_HOST}/v1/chat/completions"
+    if "://" not in host:
+        host = f"http://{host}"
+    host = host.rstrip("/")
+    if host.endswith("/v1"):
+        return f"{host}/chat/completions"
+    return f"{host}/v1/chat/completions"
+
+
+def _resolve_route(
+    model: str,
+    effective_base_url: str | None,
+) -> tuple[str, str, str, tuple[str, ...]]:
+    """Return ``(protocol, url, api_model, env_vars)`` for ``model`` and ``base_url``."""
+    provider, sep, model_name = model.partition("/")
+    if not sep:
+        provider = ""
+        model_name = model
+
+    if provider == "anthropic":
+        if effective_base_url:
+            url = (
+                effective_base_url
+                if effective_base_url.endswith("/messages")
+                else f"{effective_base_url}/messages"
+            )
+        else:
+            url = _ANTHROPIC_MESSAGES_URL
+        return ("anthropic", url, model_name, ("ANTHROPIC_API_KEY", "AI_COUNCIL_API_KEY"))
+
+    if effective_base_url:
+        url = (
+            effective_base_url
+            if effective_base_url.endswith("/chat/completions")
+            else f"{effective_base_url}/chat/completions"
+        )
+        env_map = {
+            "openai": ("OPENAI_API_KEY", "AI_COUNCIL_API_KEY"),
+            "openrouter": ("OPENROUTER_API_KEY", "AI_COUNCIL_API_KEY"),
+            "google": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_COUNCIL_API_KEY"),
+            "google-vertex": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_COUNCIL_API_KEY"),
+            "ollama": ("AI_COUNCIL_API_KEY",),
+        }
+        return ("openai", url, model_name, env_map.get(provider, ("OPENAI_API_KEY", "AI_COUNCIL_API_KEY")))
+
+    if provider == "openai":
+        return ("openai", _OPENAI_COMPLETIONS_URL, model_name, ("OPENAI_API_KEY", "AI_COUNCIL_API_KEY"))
+    if provider == "openrouter":
+        return ("openai", _OPENROUTER_COMPLETIONS_URL, model_name, ("OPENROUTER_API_KEY", "AI_COUNCIL_API_KEY"))
+    if provider in {"google", "google-vertex"}:
+        return (
+            "openai",
+            _GOOGLE_COMPLETIONS_URL,
+            model_name,
+            ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_COUNCIL_API_KEY"),
+        )
+    if provider == "ollama":
+        return ("openai", _ollama_completions_url(), model_name, ("AI_COUNCIL_API_KEY",))
+
+    raise TransportError(
+        f"Unsupported API provider: {provider or model!r}; configure base_url or use "
+        "anthropic, openai, openrouter, google, or ollama"
+    )
+
+
+def _extract_anthropic_text(data: dict) -> tuple[str, dict]:
+    if data.get("stop_reason") == "tool_use":
+        raise TransportError("Safety violation: tool use was emitted")
+    content = data.get("content")
+    if not isinstance(content, list):
+        raise TransportError("Anthropic API response missing content list")
+    parts: list[str] = []
+    for block in content:
+        if not isinstance(block, dict):
+            raise TransportError("Anthropic API response contained malformed content block")
+        block_type = block.get("type")
+        if block_type in {"tool_use", "tool_result", "server_tool_use", "mcp_tool_use"} or (
+            isinstance(block_type, str) and "tool" in block_type
+        ):
+            raise TransportError("Safety violation: tool use was emitted")
+        if block_type == "text":
+            text = block.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    full_text = "".join(parts)
+    if not full_text:
+        raise TransportError("Anthropic API response contained no text output")
+    usage = data.get("usage")
+    return full_text, dict(usage) if isinstance(usage, dict) else {}
+
+
+def _extract_openai_text(data: dict) -> tuple[str, dict]:
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise TransportError("API response contained no choices")
+    choice = choices[0]
+    if not isinstance(choice, dict):
+        raise TransportError("API response contained malformed choice")
+    if choice.get("finish_reason") in {"tool_calls", "function_call"}:
+        raise TransportError("Safety violation: tool use was emitted")
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        raise TransportError("API response missing assistant message")
+    if message.get("tool_calls") or message.get("function_call"):
+        raise TransportError("Safety violation: tool use was emitted")
+    content = message.get("content")
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if not isinstance(block, dict):
+                raise TransportError("API response contained malformed content block")
+            block_type = block.get("type")
+            if block_type in {"tool_use", "tool_result", "tool_call"} or (
+                isinstance(block_type, str) and "tool" in block_type
+            ):
+                raise TransportError("Safety violation: tool use was emitted")
+            if block_type == "text" and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+        text = "".join(parts)
+    else:
+        text = content
+    if not isinstance(text, str) or not text:
+        raise TransportError("API response contained no text output")
+    usage = data.get("usage")
+    return text, dict(usage) if isinstance(usage, dict) else {}
+
+
+class ApiTransport:
+    """Stateless, text-only HTTP transport for standard LLM provider APIs."""
+
+    def __init__(
+        self,
+        base_url: str | None = None,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/") if base_url else None
+        self._client = client
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        """Close an injected ``httpx.AsyncClient`` if present."""
+        if self._client is not None:
+            await self._client.aclose()
+
+    async def invoke(self, request: TransportRequest) -> TransportResponse:
+        """Execute a single text-only LLM turn over HTTPS/HTTP without tool definitions."""
+        check_prompt_budget(request.prompt)
+        if not isinstance(request.model, str) or not request.model or any(c.isspace() for c in request.model):
+            raise ValueError("model must be an explicit model identifier")
+        if "/" in request.model and not request.model.partition("/")[2]:
+            raise ValueError("model must be an explicit provider/model identifier")
+        if not isinstance(request.timeout_seconds, (int, float)) or (
+            not math.isfinite(request.timeout_seconds) or request.timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be finite and positive")
+        if request.thread_id is not None and (
+            not isinstance(request.thread_id, str) or not request.thread_id.strip()
+        ):
+            raise ValueError("thread_id must be a non-empty string when provided")
+
+        raw_base = request.base_url if request.base_url is not None else self.base_url
+        effective_base_url = raw_base.rstrip("/") if raw_base else None
+        protocol, url, api_model, env_vars = _resolve_route(request.model, effective_base_url)
+
+        provider = request.model.partition("/")[0] if "/" in request.model else ""
+        api_key = next((os.environ[k].strip() for k in env_vars if os.environ.get(k, "").strip()), None)
+        if provider != "ollama" and not _is_local_url(url) and not api_key:
+            raise TransportError("Missing API key: set " + " or ".join(env_vars))
+
+        thread_id = request.thread_id or f"T-{uuid.uuid4()}"
+        if request.on_thread is not None:
+            try:
+                request.on_thread(thread_id)
+            except Exception:  # noqa: BLE001
+                raise TransportError("on_thread callback failed") from None
+
+        headers: dict[str, str] = {"content-type": "application/json"}
+        if protocol == "anthropic":
+            if api_key:
+                headers["x-api-key"] = api_key
+            headers["anthropic-version"] = _ANTHROPIC_VERSION
+            messages = [dict(turn) for turn in request.history]
+            messages.append({"role": "user", "content": request.prompt})
+            payload: dict = {
+                "model": api_model,
+                "max_tokens": _ANTHROPIC_DEFAULT_MAX_TOKENS,
+                "messages": messages,
+            }
+            if request.system_role:
+                payload["system"] = request.system_role
+        else:
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            messages = []
+            if request.system_role:
+                messages.append({"role": "system", "content": request.system_role})
+            messages.extend(dict(turn) for turn in request.history)
+            messages.append({"role": "user", "content": request.prompt})
+            payload = {
+                "model": api_model,
+                "messages": messages,
+            }
+
+        started = time.perf_counter()
+        try:
+            if self._client is not None:
+                response = await self._client.post(
+                    url,
+                    json=payload,
+                    headers=headers,
+                    timeout=request.timeout_seconds,
+                )
+            else:
+                async with httpx.AsyncClient(
+                    timeout=request.timeout_seconds,
+                    follow_redirects=False,
+                ) as client:
+                    response = await client.post(
+                        url,
+                        json=payload,
+                        headers=headers,
+                        timeout=request.timeout_seconds,
+                    )
+        except httpx.TimeoutException:
+            raise TransportTimeoutError("API call timed out; no retry was attempted") from None
+        except httpx.HTTPError:
+            raise TransportError("API request failed; network diagnostics suppressed") from None
+
+        if response.status_code >= 400:
+            raise TransportError(f"API request failed with HTTP status {response.status_code}")
+
+        try:
+            data = response.json()
+        except ValueError:
+            raise TransportError("API response returned invalid JSON") from None
+        if not isinstance(data, dict):
+            raise TransportError("API response must be a JSON object")
+
+        if protocol == "anthropic":
+            text, usage = _extract_anthropic_text(data)
+        else:
+            text, usage = _extract_openai_text(data)
+
+        updated_history = [dict(turn) for turn in request.history]
+        updated_history.append({"role": "user", "content": request.prompt})
+        updated_history.append({"role": "assistant", "content": text})
+        duration_ms = round((time.perf_counter() - started) * 1000)
+
+        return TransportResponse(
+            thread_id=thread_id,
+            model=request.model,
+            text=text,
+            usage=usage,
+            duration_ms=duration_ms,
+            history=updated_history,
+        )
