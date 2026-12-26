@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 660" width="880" height="660" role="img" aria-label="AI Council static HTML report.html preview showing consensus verdict, disagreements, devil's advocate objection, and verified file:line citations">
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .title { font-size: 18px; font-weight: 700; fill: #1c1e21; }
+      .h2 { font-size: 15px; font-weight: 700; fill: #1c1e21; }
+      .body { font-size: 13px; fill: #1c1e21; }
+      .muted { font-size: 12px; fill: #59606a; }
+      .key { font-size: 12.5px; font-weight: 700; fill: #59606a; }
+      .badge-text { font-size: 11.5px; font-weight: 700; }
+      .code { font-size: 11.5px; fill: #1c1e21; }
+      .link { font-size: 12px; fill: #0b57b0; }
+    </style>
+  </defs>
+
+  <!-- Browser Window Frame -->
+  <rect x="1" y="1" width="878" height="658" rx="12" fill="#fafaf8" stroke="#d0d7de" stroke-width="1.5"/>
+  <!-- Top Bar -->
+  <path d="M1 13 C1 6.37 6.37 1 13 1 H867 C873.63 1 879 6.37 879 13 V38 H1 Z" fill="#eef0f3"/>
+  <line x1="1" y1="38" x2="879" y2="38" stroke="#d9dde2" stroke-width="1"/>
+  <circle cx="22" cy="19.5" r="5.5" fill="#ff5f56"/>
+  <circle cx="40" cy="19.5" r="5.5" fill="#ffbd2e"/>
+  <circle cx="58" cy="19.5" r="5.5" fill="#27c93f"/>
+  <rect x="180" y="9" width="520" height="21" rx="6" fill="#ffffff" stroke="#d9dde2" stroke-width="1"/>
+  <text x="440" y="23.5" text-anchor="middle" class="mono" font-size="11.5" fill="#59606a">file:///.../runs/run-20261226-141500/report.html  (Zero-JS Static HTML)</text>
+
+  <!-- Breadcrumb + Header Meta -->
+  <text x="36" y="64" class="sans link">← All decisions</text>
+  <rect x="36" y="76" width="68" height="22" rx="11" fill="#d9f2e0"/>
+  <text x="70" y="91" text-anchor="middle" class="sans badge-text" fill="#0d5524">Finished</text>
+  <text x="114" y="91" class="sans muted">·  26 Dec 2026, 14:15  ·  took 1 min  ·  2 debate rounds  ·  Reasoning: Medium</text>
+
+  <text x="36" y="116" class="sans muted" font-weight="600">The question</text>
+  <text x="36" y="138" class="sans title">Should webhook retries use Redis ZSETs or Postgres SKIP LOCKED?</text>
+
+  <!-- Section 1: In plain words -->
+  <rect x="36" y="156" width="808" height="122" rx="10" fill="#ffffff" stroke="#d9dde2" stroke-width="1"/>
+  <text x="54" y="180" class="sans h2">In plain words</text>
+  <rect x="160" y="164" width="136" height="20" rx="10" fill="#dde7f7"/>
+  <text x="228" y="178" text-anchor="middle" class="sans badge-text" fill="#1c3d74">Propose · Grounded</text>
+  <text x="54" y="203" class="sans body">Keep retry scheduling in Postgres with <tspan class="mono" font-weight="600">FOR UPDATE SKIP LOCKED</tspan> until webhook volume exceeds 1,500 req/s.</text>
+  <text x="54" y="224" class="sans body">This eliminates dual-write drift between your primary transactional outbox and a separate Redis cluster.</text>
+  <text x="54" y="249" class="sans key">Verified citation:</text>
+  <rect x="164" y="235" width="388" height="21" rx="4" fill="#eef0f3"/>
+  <text x="172" y="249.5" class="mono code">src/api.py:42-58  sha256:9f4b2c...  "SELECT id FROM outbox..."</text>
+  <rect x="562" y="235" width="118" height="21" rx="10" fill="#d9f2e0"/>
+  <text x="621" y="249.5" text-anchor="middle" class="sans badge-text" fill="#0d5524">Exact Line Match</text>
+
+  <!-- Section 2: Where they disagreed -->
+  <rect x="36" y="292" width="808" height="162" rx="10" fill="#ffffff" stroke="#d9dde2" stroke-width="1"/>
+  <text x="54" y="317" class="sans h2">Where they disagreed</text>
+
+  <!-- Item 1 -->
+  <line x1="56" y1="332" x2="56" y2="394" stroke="#d9dde2" stroke-width="3"/>
+  <text x="68" y="344" class="sans body" font-weight="700">1. Tenant backoff isolation under burst retries</text>
+  <text x="68" y="363" class="sans body">Analyst favored shared Redis ZSETs; Critic warned one failing tenant starves others; Practical favored per-tenant Postgres queues.</text>
+  <text x="68" y="382" class="sans body"><tspan class="key">Chosen:</tspan> Partitioned Postgres outbox index with per-tenant in-flight cap (max 8 workers).</text>
+  <text x="68" y="399" class="sans body"><tspan class="key">To settle it:</tspan> Replay a 500 req/s dead-endpoint spike in staging and measure p99 healthy-tenant lag.</text>
+
+  <!-- Item 2 -->
+  <line x1="56" y1="414" x2="56" y2="442" stroke="#d9dde2" stroke-width="3"/>
+  <text x="68" y="426" class="sans body" font-weight="700">2. Payload storage retention</text>
+  <text x="68" y="443" class="sans body"><tspan class="key">Chosen:</tspan> Store 7-day compressed JSONB in <tspan class="mono">webhook_attempts</tspan> (<tspan class="mono">db/schema.sql:114-129</tspan>) before cold archival.</text>
+
+  <!-- Section 3: Devil's advocate -->
+  <rect x="36" y="468" width="808" height="122" rx="10" fill="#ffffff" stroke="#d9dde2" stroke-width="1"/>
+  <text x="54" y="493" class="sans h2">Devil's advocate</text>
+
+  <line x1="56" y1="506" x2="56" y2="574" stroke="#d9dde2" stroke-width="3"/>
+  <rect x="68" y="504" width="68" height="20" rx="10" fill="#d9f2e0"/>
+  <text x="102" y="518" text-anchor="middle" class="sans badge-text" fill="#0d5524">Accepted</text>
+  <text x="144" y="518" class="sans body" font-weight="700">VACUUM bloat on high-churn outbox rows can stall index scans during outages.</text>
+  <text x="68" y="540" class="sans body"><tspan class="key">If it is right:</tspan> Switch to daily range-partitioned outbox tables with <tspan class="mono">DROP TABLE</tspan> retention instead of <tspan class="mono">DELETE</tspan>.</text>
+  <text x="68" y="560" class="sans body"><tspan class="key">Response:</tspan> Updated recommendation to use time-bucketed partitions (<tspan class="mono">src/migrations/004_outbox.sql:12-27</tspan>).</text>
+
+  <!-- Footer -->
+  <text x="36" y="616" class="sans muted">Participants:  Analyst (anthropic/claude-sonnet-4-6)  ·  Critic (google/gemini-2.5-pro)  ·  Practical (anthropic/claude-opus-4-6)  ·  Coordinator (openai/gpt-5)</text>
+  <text x="36" y="636" class="sans muted">This is a reasoned answer from AI models. Grounding checks verified all cited file paths, SHA-256 hashes, and exact line ranges.</text>
+</svg>

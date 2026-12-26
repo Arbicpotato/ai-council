@@ -1,0 +1,27 @@
+{
+  "prompt": "Design a resilient webhook delivery pipeline for a multi-tenant SaaS API. Compare queue architectures, retry/backoff policies, idempotency guarantees, and dead-letter handling with concrete operational tradeoffs.",
+  "transport": "api",
+  "models": {
+    "analyst": "anthropic/claude-sonnet-4-6",
+    "critic": "google/gemini-2.5-pro",
+    "practical": "anthropic/claude-opus-4-6",
+    "coordinator": "openai/gpt-5"
+  },
+  "roles": {
+    "analyst": "Compare credible architectural options and quantify tradeoffs against throughput, latency, and tenant isolation.",
+    "critic": "Challenge hidden assumptions, failure modes, noisy-neighbor bottlenecks, and ordering or idempotency edge cases.",
+    "practical": "Assess implementation complexity, operational burden, observability, and concrete incremental rollout steps.",
+    "coordinator": "Resolve specialist disagreements using explicit evidence, preserve unresolved risks, and deliver a clear decision plan."
+  },
+  "context_files": [],
+  "reasoning": "auto",
+  "intake": {
+    "model": "anthropic/claude-opus-4-6"
+  },
+  "advocate": {
+    "model": "openai/gpt-5"
+  },
+  "explainer": {
+    "model": "anthropic/claude-sonnet-4-6"
+  }
+}
