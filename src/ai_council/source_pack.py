@@ -130,11 +130,6 @@ def _absolute_path(value: Path) -> Path:
     return path
 
 
-def _resolve_boundary(value: Path) -> Path:
-    """Validate a directory boundary and return its resolved canonical path."""
-    return Path(os.path.realpath(_absolute_path(value)))
-
-
 def _read_source(path: Path, limit: int) -> bytes:
     _no_links(path)
     before = path.lstat()

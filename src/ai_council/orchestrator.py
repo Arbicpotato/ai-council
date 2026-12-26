@@ -201,7 +201,7 @@ async def run_council(
             }
             if "pack_hashes" in state and state["pack_hashes"] != pack_hashes:
                 raise ValueError("Evidence pack changed; cannot resume")
-            if state["status"] == "complete" and follow_up is None:
+            if state["status"] in ("complete", "iteration_limit") and follow_up is None:
                 return state
             state["pack_hashes"] = pack_hashes
             ledger.save()

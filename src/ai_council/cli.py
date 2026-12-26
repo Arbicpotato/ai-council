@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -43,12 +44,12 @@ def _show_assessment(assessment: dict) -> None:
 
 def _show_question(number: int, question: dict) -> None:
     _say()
-    _say(f"Q{number}. {question['question']}")
-    _say(f"    Why it matters: {question['why']}")
+    _say(f"Q{number}. {_printable(question['question'])}")
+    _say(f"    Why it matters: {_printable(question['why'])}")
     for index, option in enumerate(question["options"], 1):
-        _say(f"    {index}) {option}")
-    _say(f"    Recommended: {question['recommended']}")
-    _say(f"    Because: {question['reason']}")
+        _say(f"    {index}) {_printable(option)}")
+    _say(f"    Recommended: {_printable(question['recommended'])}")
+    _say(f"    Because: {_printable(question['reason'])}")
 
 
 def _no_console() -> ConfigurationError:
@@ -136,7 +137,8 @@ def show_pages(run_dir: Path, open_page: bool = False, amp_url: str = "") -> Non
     try:
         page = view.render_run(run_dir, amp_url=amp_url)
         print("Page: " + str(page))
-        if run_dir.parent in (get_runs_dir(""), get_runs_dir()):
+        parent_real = os.path.realpath(run_dir.parent)
+        if parent_real in (os.path.realpath(get_runs_dir("")), os.path.realpath(get_runs_dir())):
             print("Decision log: " + str(view.render_index(run_dir.parent, amp_url=amp_url)))
         if open_page:
             webbrowser.open(page.as_uri())

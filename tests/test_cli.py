@@ -318,3 +318,40 @@ class CliTests(unittest.TestCase):
             chosen = cli.console_choose_level("medium", "Needs critique.", {"low": 5, "medium": 10})
         self.assertEqual([{"source": "user", "answer": "Redis"}], replies)
         self.assertEqual("medium", chosen)
+
+    def test_show_question_sanitizes_control_and_bidi_chars(self) -> None:
+        question = {
+            "question": "Pick\u202e cache?\x07",
+            "why": "Sets\x00 latency",
+            "options": ["Mem\u202c", "Disk"],
+            "recommended": "Mem\u202c",
+            "reason": "Smallest\x1b option",
+        }
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli._show_question(1, question)
+        text = out.getvalue()
+        self.assertNotIn("\u202e", text)
+        self.assertNotIn("\u202c", text)
+        self.assertNotIn("\x07", text)
+        self.assertNotIn("\x00", text)
+        self.assertNotIn("\x1b", text)
+
+    def test_show_pages_updates_index_with_relative_ai_council_home(self) -> None:
+        rel_home = Path(os.path.relpath(self.home, Path.cwd()))
+        runs_root = workspace.get_runs_dir("")
+        run_dir = runs_root / "run-rel-001"
+        run_dir.mkdir(parents=True)
+        (run_dir / "state.json").write_text(
+            json.dumps({"status": "complete", "configuration": {"prompt": "Relative home"}}),
+            encoding="utf-8",
+        )
+        out = io.StringIO()
+        with (
+            patch.dict(os.environ, {"AI_COUNCIL_HOME": str(rel_home)}),
+            contextlib.redirect_stdout(out),
+        ):
+            cli.show_pages(run_dir, open_page=False)
+        self.assertIn("Decision log:", out.getvalue())
+        self.assertTrue((runs_root / "index.html").is_file())
+        self.assertTrue((runs_root / "decisions.md").is_file())

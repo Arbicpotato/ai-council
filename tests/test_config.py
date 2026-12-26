@@ -235,12 +235,30 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIn("a" * 32, validate_configuration(value)["roles"])
 
     def test_invalid_model_strings_and_types(self):
-        for model in ("", "claude", "anthropic/", "/model", "a/b/c", "a/b;echo", "a/$(cmd)",
+        for model in ("", "claude", "anthropic/", "/model", "openai/a//b", "openai/a/",
+                      "openai/a:", "openai/:a", "openai/a:/b", "openai/../b",
+                      "a/b;echo", "a/$(cmd)", "https://example.com/model",
                       "https://example.invalid/model", "https/model", "a/b?key=synthetic",
                       "a/b\n", " a/b", "a/b c", "a/sk-synthetic", "a/api_key-synthetic",
                       "a/token@synthetic", None, 12, False, [], {}):
             with self.subTest(model=model), self.assertRaisesRegex(ConfigurationError, "provider/model"):
                 validate_configuration({"prompt": "Compare.", "models": {"analyst": model}})
+
+    def test_openrouter_and_tagged_ollama_models_are_accepted(self):
+        accepted = (
+            "openrouter/anthropic/claude-sonnet-4-6",
+            "ollama/qwen2.5-coder:32b",
+            "openrouter/meta-llama/llama-3.3-70b-instruct:free",
+        )
+        for model in accepted:
+            with self.subTest(model=model):
+                resolved = validate_configuration({"prompt": "Compare.", "models": {"analyst": model}})
+                self.assertEqual(resolved["models"]["analyst"], model)
+                overridden = resolve_configuration(
+                    prompt="Compare.",
+                    model_overrides=[f"analyst={model}"],
+                )
+                self.assertEqual(overridden["models"]["analyst"], model)
 
     def test_malformed_field_types(self):
         for key, invalid_values in {

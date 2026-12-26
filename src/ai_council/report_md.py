@@ -120,7 +120,8 @@ def write_report(run_dir: Path, state: dict, amp_url: str = "") -> Path:
     intake = configuration.get("intake")
     if intake:
         lines += ["", "## Prompt intake", ""]
-        rounds = state.get("intake", {}).get("rounds", [])
+        intake_state = state.get("intake") if isinstance(state.get("intake"), dict) else {}
+        rounds = intake_state.get("rounds") if isinstance(intake_state.get("rounds"), list) else []
         if not rounds:
             lines.append("The intake has not assessed the task yet.")
         for entry in rounds:
@@ -187,7 +188,12 @@ def write_report(run_dir: Path, state: dict, amp_url: str = "") -> Path:
         if not state["disagreements"]:
             lines.append("No real disagreement was reported.")
 
-    objections = state.get("advocate", {}).get("objections", [])
+    advocate_state = state.get("advocate") if isinstance(state.get("advocate"), dict) else {}
+    objections = (
+        advocate_state.get("objections")
+        if isinstance(advocate_state.get("objections"), list)
+        else []
+    )
     if objections:
         responses = {
             item["id"]: item
@@ -199,7 +205,7 @@ def write_report(run_dir: Path, state: dict, amp_url: str = "") -> Path:
             response = responses.get(item.get("id"))
             lines += [
                 f"- **{_md_inline(item.get('objection', ''))}** If right: {_md_inline(item.get('if_right', ''))}",
-                f"  {str(response['verdict']).capitalize()}: {_md_inline(response.get('response', ''))}"
+                f"  {str(response.get('verdict', '')).capitalize()}: {_md_inline(response.get('response', ''))}"
                 if response
                 else "  Not answered.",
             ]
@@ -274,9 +280,9 @@ def write_report(run_dir: Path, state: dict, amp_url: str = "") -> Path:
     lines += ["", "## Host verification", ""]
     lines += [f"- {_md_inline(value)}" for value in state.get("verification_errors", [])]
     for label, errors in (
-        ("Disagreement", state.get("disagreement_errors", [])),
-        ("Devil's advocate", state.get("advocate", {}).get("errors", [])),
-        ("Plain-language", plain.get("errors", [])),
+        ("Disagreement", state.get("disagreement_errors") or []),
+        ("Devil's advocate", advocate_state.get("errors") or []),
+        ("Plain-language", plain.get("errors") or []),
     ):
         lines += [f"- {label} limit: {_md_inline(error)}" for error in errors]
 
@@ -290,7 +296,7 @@ def write_report(run_dir: Path, state: dict, amp_url: str = "") -> Path:
 
     lines += [
         "",
-        f"SDK calls recorded: {len(operations)}. Analysis iterations recorded: {len(iterations)}.",
+        f"Model calls recorded: {len(operations)}. Analysis iterations recorded: {len(iterations)}.",
     ]
     if state.get("diagnostic_turns"):
         lines += [

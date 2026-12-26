@@ -82,7 +82,7 @@ _NORMALIZED_KEYS = _INPUT_KEYS | {"mode"}
 _REQUIRED_RESOLVED_KEYS = _NORMALIZED_KEYS - {"reasoning", "transport", "base_url", *_HELPERS}
 _ROLE_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}\Z", re.ASCII)
 _MODEL_PATTERN = re.compile(
-    r"[a-z][a-z0-9_-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z", re.ASCII
+    r"[a-z][a-z0-9_-]{0,63}/[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z", re.ASCII
 )
 _CREDENTIAL_PATTERN = re.compile(
     r"(?:^|[/._-])(?:sk[-_]|api[-_]?key|access[-_]?token|auth[-_]?token|"
@@ -173,9 +173,20 @@ def _helper(name: str, value: object) -> dict | None:
 
 
 def _model(value: object) -> str:
-    if (not isinstance(value, str) or not _MODEL_PATTERN.fullmatch(value)
-            or value.split("/", 1)[0] in {"http", "https", "file", "ftp"}
-            or _CREDENTIAL_PATTERN.search(value)):
+    if (
+        not isinstance(value, str)
+        or not _MODEL_PATTERN.fullmatch(value)
+        or "://" in value
+        or "//" in value
+        or ".." in value
+        or value.endswith(("/", ":"))
+        or any(
+            not seg or seg.startswith(":") or seg.endswith(":")
+            for seg in value.split("/", 1)[1].split("/")
+        )
+        or value.split("/", 1)[0] in {"http", "https", "file", "ftp"}
+        or _CREDENTIAL_PATTERN.search(value)
+    ):
         raise ConfigurationError(
             "models values must be provider/model identifiers for already connected "
             "models, not commands, URLs or credentials."

@@ -508,11 +508,29 @@ class AmpTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_oversized_and_invalid_inputs_rejected_before_sdk(self) -> None:
         with self.assertRaises(PromptBudgetError):
             await self.invoke(prompt="x" * 140_001)
-        for bad in [{"thread_id": "last"}, {"timeout_seconds": 0}, {"prompt": " "}, {"model": "no-slash"}]:
+        for bad in [
+            {"thread_id": "last"},
+            {"timeout_seconds": 0},
+            {"prompt": " "},
+            {"model": "no-slash"},
+            {"model": "openrouter/anthropic/claude-sonnet-4-6"},
+        ]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 await self.invoke(**bad)
         self.sdk.assert_not_called()
         self.assertEqual(list(self.cwd.iterdir()), [])
+
+    async def test_none_payload_content_does_not_crash(self) -> None:
+        self.events = [
+            init(),
+            FAKE_SDK.AssistantMessage(
+                session_id=TID,
+                message=SimpleNamespace(model=MODEL, content=None, stop_reason=None),
+            ),
+            result(),
+        ]
+        response = await self.invoke()
+        self.assertEqual(response.text, "synthetic answer")
 
     async def test_request_id_uses_sdk_streaming_input(self) -> None:
         await self.invoke(request_id="synthetic-request-1")

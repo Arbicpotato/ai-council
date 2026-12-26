@@ -464,7 +464,7 @@ class AmpTransport:
                             payload is not None and getattr(payload, "stop_reason", None) == "tool_use"
                         ):
                             raise AmpCallError("Safety violation: tool use was emitted")
-                        for block in getattr(payload, "content", []):
+                        for block in getattr(payload, "content", None) or ():
                             if block.type in {"tool_use", "tool_result"}:
                                 raise AmpCallError("Safety violation: tool content was emitted")
                         if getattr(event, "permission_denials", None):

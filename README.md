@@ -27,13 +27,15 @@ pip install -e .
 uvx ai-council --help
 ```
 
-**2. Set your provider API key** (for the default multi-model profile, or override `--model` to use a single provider or local Ollama):
+**2. Set your provider API key(s):**
+
+The default multi-model profile uses Anthropic, OpenAI, and Google (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `GEMINI_API_KEY`):
 
 ```bash
 export ANTHROPIC_API_KEY="sk-ant-..."
 export OPENAI_API_KEY="sk-..."
 export GEMINI_API_KEY="..."
-# Or use OpenRouter with one key:
+# Or use a single OpenRouter key (override role models with --model or --config below):
 export OPENROUTER_API_KEY="sk-or-..."
 ```
 
@@ -44,6 +46,23 @@ ai-council \
   --prompt "Review this API handler for race conditions and retry safety." \
   --repo . \
   --context src/api.py \
+  --view
+```
+
+Using only `OPENROUTER_API_KEY` (or local Ollama)? Override the enabled role models with `--model role=provider/model` (or a `--config` JSON):
+
+```bash
+ai-council \
+  --prompt "Review this API handler for race conditions and retry safety." \
+  --repo . \
+  --context src/api.py \
+  --model analyst=openrouter/anthropic/claude-sonnet-4-6 \
+  --model critic=openrouter/google/gemini-2.5-pro \
+  --model practical=openrouter/anthropic/claude-opus-4-6 \
+  --model coordinator=openrouter/openai/gpt-5 \
+  --model intake=openrouter/anthropic/claude-opus-4-6 \
+  --model advocate=openrouter/openai/gpt-5 \
+  --model explainer=openrouter/anthropic/claude-sonnet-4-6 \
   --view
 ```
 

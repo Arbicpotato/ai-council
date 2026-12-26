@@ -194,7 +194,7 @@ class ApiTransport:
         check_prompt_budget(request.prompt)
         if not isinstance(request.model, str) or not request.model or any(c.isspace() for c in request.model):
             raise ValueError("model must be an explicit model identifier")
-        if "/" in request.model and not request.model.partition("/")[2]:
+        if "/" in request.model and not all(request.model.partition("/")[::2]):
             raise ValueError("model must be an explicit provider/model identifier")
         if not isinstance(request.timeout_seconds, (int, float)) or (
             not math.isfinite(request.timeout_seconds) or request.timeout_seconds <= 0
@@ -273,7 +273,7 @@ class ApiTransport:
         except httpx.HTTPError:
             raise TransportError("API request failed; network diagnostics suppressed") from None
 
-        if response.status_code >= 400:
+        if not (200 <= response.status_code < 300):
             raise TransportError(f"API request failed with HTTP status {response.status_code}")
 
         try:

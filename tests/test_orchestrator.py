@@ -1062,7 +1062,7 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_unanswered_objection_keeps_the_answer_a_draft(self) -> None:
         manifest = self.leveled_manifest("medium")
-        _calls, _shown, transport = self.leveled_transport(answer_objections=False)
+        calls, _shown, transport = self.leveled_transport(answer_objections=False)
         state = await run_council(self.run_dir, manifest, transport=transport, max_iterations=3)
         self.assertEqual("iteration_limit", state["status"])
         self.assertEqual(
@@ -1073,6 +1073,12 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
             state["verification_errors"],
         )
         self.assertIn("Not answered.", (self.run_dir / "report.md").read_text(encoding="utf-8"))
+        before_calls = len(calls)
+        resumed = await run_council(
+            self.run_dir, manifest, transport=transport, max_iterations=3, resume=True
+        )
+        self.assertEqual("iteration_limit", resumed["status"])
+        self.assertEqual(before_calls, len(calls))
 
     async def test_long_disagreements_and_a_failed_rewrite_are_reported_without_costing_the_answer(self) -> None:
         manifest = self.leveled_manifest("medium")
@@ -1223,3 +1229,16 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("\u202e", content)
         self.assertNotIn("\u202c", content)
         self.assertNotIn("[x](javascript:", content)
+        self.assertIn("Model calls recorded: 1.", content)
+
+        # None intake / advocate / missing verdict do not raise AttributeError or KeyError
+        null_helper_state = {
+            **state,
+            "configuration": {**state["configuration"], "intake": {"model": "openai/gpt-5"}},
+            "intake": None,
+            "advocate": {"objections": [{"id": "obj-1", "objection": "Risk", "if_right": "Change"}]},
+            "objection_responses": [{"id": "obj-1", "response": "Noted."}],
+        }
+        null_report = write_report(self.run_dir, null_helper_state, amp_url="").read_text(encoding="utf-8")
+        self.assertIn("The intake has not assessed the task yet.", null_report)
+        self.assertIn("Noted.", null_report)

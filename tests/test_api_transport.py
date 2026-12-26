@@ -354,6 +354,23 @@ class ApiTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stdout.getvalue(), "")
         self.assertEqual(stderr.getvalue(), "")
 
+        def redirect_http(_req: httpx.Request) -> httpx.Response:
+            return httpx.Response(302, headers={"location": "https://other.invalid/"}, text="redirect")
+
+        async with self._mock_client(redirect_http) as client:
+            transport = ApiTransport(client=client)
+            with (
+                patch.dict(os.environ, {"OPENAI_API_KEY": secret}, clear=True),
+                self.assertRaisesRegex(TransportError, "HTTP status 302"),
+            ):
+                await transport.invoke(TransportRequest(prompt="hi", model="openai/gpt-5"))
+
+        for bad_model in ("/model", "openai/"):
+            async with self._mock_client(fail_http) as client:
+                transport = ApiTransport(client=client)
+                with self.subTest(bad_model=bad_model), self.assertRaisesRegex(ValueError, "provider/model"):
+                    await transport.invoke(TransportRequest(prompt="hi", model=bad_model))
+
         def timeout_handler(req: httpx.Request) -> httpx.Response:
             raise httpx.ReadTimeout("timed out with secret " + secret, request=req)
 
