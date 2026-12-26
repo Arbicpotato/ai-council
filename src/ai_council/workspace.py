@@ -20,9 +20,6 @@ def get_home() -> Path:
         return Path(base) / "AI-Council"
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "ai-council"
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")
-        return Path(base) / "AI-Council"
     base = os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")
     return Path(base) / "ai-council"
 

@@ -4,9 +4,16 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ai_council import workspace
+
+
+def _clean_env(**updates: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in {"AI_COUNCIL_HOME", "LOCALAPPDATA", "XDG_DATA_HOME"}}
+    env.update(updates)
+    return env
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -19,7 +26,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_empty_ai_council_home_falls_back_to_os_default(self):
         with (
-            patch.dict(os.environ, {"AI_COUNCIL_HOME": ""}, clear=True),
+            patch.dict(os.environ, _clean_env(AI_COUNCIL_HOME=""), clear=True),
             patch.object(workspace.sys, "platform", "linux"),
         ):
             self.assertEqual(
@@ -28,7 +35,7 @@ class WorkspaceTests(unittest.TestCase):
             )
 
     def test_macos_and_linux_default_homes(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, _clean_env(), clear=True):
             with patch.object(workspace.sys, "platform", "darwin"):
                 self.assertEqual(
                     workspace.get_home(),
@@ -40,17 +47,27 @@ class WorkspaceTests(unittest.TestCase):
                     Path.home() / ".local" / "share" / "ai-council",
                 )
 
+    def test_linux_platform_ignores_os_name_nt(self):
+        with (
+            patch.object(workspace, "os", SimpleNamespace(environ={}, name="nt")),
+            patch.object(workspace.sys, "platform", "linux"),
+        ):
+            self.assertEqual(
+                workspace.get_home(),
+                Path.home() / ".local" / "share" / "ai-council",
+            )
+
     def test_linux_respects_xdg_data_home(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch.dict(os.environ, {"XDG_DATA_HOME": tmp}, clear=True),
+            patch.dict(os.environ, _clean_env(XDG_DATA_HOME=tmp), clear=True),
             patch.object(workspace.sys, "platform", "linux"),
         ):
             self.assertEqual(workspace.get_home(), Path(tmp) / "ai-council")
 
     def test_windows_default_and_localappdata_homes(self):
         with (
-            patch.dict(os.environ, {}, clear=True),
+            patch.dict(os.environ, _clean_env(), clear=True),
             patch.object(workspace.sys, "platform", "win32"),
         ):
             self.assertEqual(
@@ -59,7 +76,7 @@ class WorkspaceTests(unittest.TestCase):
             )
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch.dict(os.environ, {"LOCALAPPDATA": tmp}, clear=True),
+            patch.dict(os.environ, _clean_env(LOCALAPPDATA=tmp), clear=True),
             patch.object(workspace.sys, "platform", "win32"),
         ):
             self.assertEqual(workspace.get_home(), Path(tmp) / "AI-Council")
