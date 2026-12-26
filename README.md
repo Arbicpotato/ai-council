@@ -5,6 +5,7 @@
 [![CI](https://github.com/arora-raghav/ai-council/actions/workflows/ci.yml/badge.svg)](https://github.com/arora-raghav/ai-council/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-green.svg)](LICENSE)
+[![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://docs.astral.sh/ruff/)
 
 AI Council sends one engineering question and an immutable snapshot of selected files to three independent specialist models (**Analyst**, **Critic**, **Practical**) and a **Coordinator**, runs blind rotated peer critique where reviewers must identify a weakness even when agreeing, stress-tests the draft with a **Devil's Advocate**, and outputs a zero-JS static HTML decision log plus Markdown report. Reviewers never edit files, run commands, or browse the web.
 

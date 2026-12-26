@@ -51,7 +51,8 @@ if (!$Resume -and !$Config -and !$PromptFile -and !$Prompt) {
 }
 
 if (!$Resume -and !$Config -and !$Transport -and !$BaseUrl -and $origin) {
-    $PSBoundParameters['Transport'] = 'amp'
+    $Transport = 'amp'
+    $PSBoundParameters['Transport'] = $Transport
 }
 
 $arguments = @('-B', '-m', 'ai_council.cli')
@@ -62,7 +63,7 @@ foreach ($entry in @(
     @('Transport', '--transport'), @('BaseUrl', '--base-url')
 )) {
     if ($PSBoundParameters.ContainsKey($entry[0])) {
-        $arguments += @($entry[1], (Get-Variable -Name $entry[0] -ValueOnly))
+        $arguments += @($entry[1], $PSBoundParameters[$entry[0]])
     }
 }
 foreach ($selection in $Model) { $arguments += @('--model', $selection) }

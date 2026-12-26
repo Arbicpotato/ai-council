@@ -10,14 +10,22 @@ Write-Host 'AI Council | Local setup (no model calls)' -ForegroundColor Cyan
 Write-Host "Workspace and private data: $local"
 
 if (!(Test-Path -LiteralPath $python)) {
-    if (!$PythonPath -and (Get-Command uv -ErrorAction SilentlyContinue)) {
-        $PythonPath = & uv python find --offline --system 3.12 2>$null
-    }
-    if (!$PythonPath -and (Get-Command py -ErrorAction SilentlyContinue)) {
-        $PythonPath = & py -3.12 -c 'import sys; print(sys.executable)'
-    }
-    if (!$PythonPath -and (Get-Command python -ErrorAction SilentlyContinue)) {
-        $PythonPath = (Get-Command python).Source
+    $prevErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        if (!$PythonPath -and (Get-Command uv -ErrorAction SilentlyContinue)) {
+            $PythonPath = (& uv python find --offline --system 3.12 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -ne 0 -or !$PythonPath) { $PythonPath = $null }
+        }
+        if (!$PythonPath -and (Get-Command py -ErrorAction SilentlyContinue)) {
+            $PythonPath = (& py -3.12 -c 'import sys; print(sys.executable)' 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -ne 0 -or !$PythonPath) { $PythonPath = $null }
+        }
+        if (!$PythonPath -and (Get-Command python -ErrorAction SilentlyContinue)) {
+            $PythonPath = (Get-Command python).Source
+        }
+    } finally {
+        $ErrorActionPreference = $prevErrorAction
     }
     if (!$PythonPath) { $PythonPath = Read-Host 'Full path to Python 3.12+ python.exe' }
     if (!$PythonPath -or !(Test-Path -LiteralPath $PythonPath)) { throw 'Install Python 3.12+ and rerun launchers\setup.ps1 -PythonPath <path>.' }
