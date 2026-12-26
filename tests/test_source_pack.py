@@ -5,15 +5,15 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
-from pathlib import Path
 import stat
 import subprocess
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-import source_pack as sp
+import ai_council.source_pack as sp
 
 
 class ContextPackTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class ContextPackTests(unittest.TestCase):
         target.write_bytes(raw)
 
     def build(self, paths, **changes):
-        arguments = dict(root=self.repo, dest=self.dest, paths=paths, roles=self.roles)
+        arguments = {"root": self.repo, "dest": self.dest, "paths": paths, "roles": self.roles}
         arguments.update(changes)
         return sp.build_context_pack(**arguments)
 
@@ -43,6 +43,30 @@ class ContextPackTests(unittest.TestCase):
                     "quote": "Synthetic design"}
         citation.update(changes)
         return citation
+
+    def test_works_inside_os_symlinked_temp_root_but_rejects_local_symlink(self):
+        # Running inside tempfile.TemporaryDirectory() on macOS (/var -> private/var) must succeed
+        self.write("docs/design.md", b"Heading\nSynthetic design\n")
+        manifest = self.build(["docs/design.md"])
+        self.assertIn("docs/design.md", manifest["files"])
+        # A symlink created inside the repo root must still be rejected
+        (self.repo / "docs" / "link.md").symlink_to(self.repo / "docs" / "design.md")
+        with self.assertRaisesRegex(sp.SourcePackError, "Symbolic links"):
+            self.build(["docs/link.md"], dest=self.repo / "runs" / "sym")
+
+    def test_real_symlinked_root_dir_and_dest_are_rejected(self):
+        self.write("docs/design.md", b"Heading\nSynthetic design\n")
+        linked_repo = self.root / "linked_context"
+        linked_repo.symlink_to(self.repo)
+        with self.assertRaisesRegex(sp.SourcePackError, "Symbolic links"):
+            self.build(["docs/design.md"], root=linked_repo, dest=self.root / "runs" / "sym_root")
+
+        real_dir = self.root / "real_dest_target"
+        real_dir.mkdir()
+        linked_dest = self.root / "linked_dest"
+        linked_dest.symlink_to(real_dir)
+        with self.assertRaisesRegex(sp.SourcePackError, "Symbolic links"):
+            self.build(["docs/design.md"], dest=linked_dest)
 
     def test_prompt_only_context_inside_root_needs_no_source_or_git_reads(self):
         with patch.object(sp, "_read_source") as reads, \
@@ -113,7 +137,7 @@ class ContextPackTests(unittest.TestCase):
     def test_selected_non_python_bytes_lines_numbering_and_independent_hash(self):
         paths = ["ui/synthetic.tsx", "docs/design.md", "config/settings.yaml"]
         raw_sources = {
-            paths[0]: "// synthetic code\nconst label = 'example 😀';\n".encode("utf-8"),
+            paths[0]: "// synthetic code\nconst label = 'example 😀';\n".encode(),
             paths[1]: b"\xef\xbb\xbf# Engineering\r\nSynthetic design\r\n\r\nLast line",
             paths[2]: b"# synthetic non-secret config\rlabel: example\r",
         }
@@ -311,9 +335,8 @@ class ContextPackTests(unittest.TestCase):
                       ("../one", "two", "three"), ("a/b", "two", "three"),
                       ("a:stream", "two", "three"), ("a" * 65, "two", "three"),
                       (1, "two", "three"), ["one", "two", "three"]):
-            with self.subTest(roles=roles):
-                with self.assertRaises(sp.SourcePackError):
-                    self.build([], roles=roles)
+            with self.subTest(roles=roles), self.assertRaises(sp.SourcePackError):
+                self.build([], roles=roles)
         self.assertFalse(self.dest.exists())
 
     def test_missing_directory_and_binary_inputs_never_create_outputs(self):
@@ -351,16 +374,19 @@ class ContextPackTests(unittest.TestCase):
         for candidate in (self.repo, self.repo / "docs", self.repo / "docs/design.md",
                           self.dest.parent, self.dest):
             for mode in ("symlink", "junction"):
-                def lstat(path, *args, **kwargs):
-                    if path == candidate:
+                def lstat(path, *args, _cand=candidate, _mode=mode, **kwargs):
+                    if path == _cand:
                         return SimpleNamespace(
-                            st_mode=stat.S_IFLNK if mode == "symlink" else stat.S_IFDIR,
-                            st_file_attributes=0x400 if mode == "junction" else 0,
+                            st_mode=stat.S_IFLNK if _mode == "symlink" else stat.S_IFDIR,
+                            st_file_attributes=0x400 if _mode == "junction" else 0,
                         )
                     return original_lstat(path, *args, **kwargs)
-                with self.subTest(candidate=candidate, mode=mode), patch.object(Path, "lstat", lstat):
-                    with self.assertRaises(sp.SourcePackError):
-                        self.build(["docs/design.md"])
+                with (
+                    self.subTest(candidate=candidate, mode=mode),
+                    patch.object(Path, "lstat", lstat),
+                    self.assertRaises(sp.SourcePackError),
+                ):
+                    self.build(["docs/design.md"])
         self.assertFalse(self.dest.exists())
 
     def test_source_total_and_rendered_utf16_budgets_fail_before_outputs(self):
@@ -377,9 +403,8 @@ class ContextPackTests(unittest.TestCase):
         self.write("large.md", b"x\n" * 7_000)
         with self.assertRaisesRegex(sp.SourcePackError, "pack exceeds"):
             self.build(["large.md"])
-        with patch.object(sp, "MAX_TOTAL_BYTES", 300):
-            with self.assertRaisesRegex(sp.SourcePackError, "size budget"):
-                self.build([])
+        with patch.object(sp, "MAX_TOTAL_BYTES", 300), self.assertRaisesRegex(sp.SourcePackError, "size budget"):
+            self.build([])
         self.assertEqual(sp.MAX_CONTEXT_PACK_UTF16_UNITS, 60_000)
         self.assertEqual(sp.MAX_TOTAL_BYTES, 8_000_000)
         self.assertFalse(self.dest.exists())

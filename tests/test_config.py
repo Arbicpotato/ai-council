@@ -5,25 +5,28 @@ These tests do not import the council, start Amp, read credentials or call model
 
 import copy
 import json
-from pathlib import Path
 import stat
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from council_config import (
-    ConfigurationError, DEFAULT_CONFIGURATION, DEFAULT_GENERAL_MODELS,
-    resolve_configuration, validate_configuration,
+from ai_council.config import (
+    DEFAULT_CONFIGURATION,
+    DEFAULT_GENERAL_MODELS,
+    REASONING_LEVELS,
+    ConfigurationError,
+    resolve_configuration,
+    validate_configuration,
 )
-
 
 MODEL = "synthetic/test-model"
 GENERAL_MODELS = {
-    "analyst": "anthropic/claude-fable-5-2",
-    "critic": "google-vertex/gemini-4-carbon",
-    "practical": "anthropic/claude-opus-5-5",
-    "coordinator": "openai/gpt-6.1-sol",
+    "analyst": "anthropic/claude-sonnet-4-6",
+    "critic": "google/gemini-2.5-pro",
+    "practical": "anthropic/claude-opus-4-6",
+    "coordinator": "openai/gpt-5",
 }
 
 
@@ -52,6 +55,7 @@ class ConfigurationTests(unittest.TestCase):
         return path
 
     def test_helper_defaults_are_valid_but_new_tasks_require_a_prompt(self):
+        self.assertEqual(REASONING_LEVELS, ("low", "medium", "high"))
         value = validate_configuration(DEFAULT_CONFIGURATION)
         self.assertEqual(set(value), {"mode", "prompt", "models", "roles", "context_files"})
         self.assertEqual(value["mode"], "general")
@@ -164,9 +168,11 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(value["mode"], "general")
 
     def test_prompt_and_prompt_file_are_mutually_exclusive_before_reads(self):
-        with patch.object(Path, "open", side_effect=AssertionError("must not read")):
-            with self.assertRaisesRegex(ConfigurationError, "mutually exclusive"):
-                resolve_configuration(prompt="Synthetic.", prompt_file=self.directory / "missing.txt")
+        with (
+            patch.object(Path, "open", side_effect=AssertionError("must not read")),
+            self.assertRaisesRegex(ConfigurationError, "mutually exclusive"),
+        ):
+            resolve_configuration(prompt="Synthetic.", prompt_file=self.directory / "missing.txt")
 
     def test_same_model_for_different_custom_roles_is_allowed(self):
         value = validate_configuration(custom_configuration())
@@ -203,23 +209,24 @@ class ConfigurationTests(unittest.TestCase):
         extra_model["models"]["extra"] = MODEL
         cases.append((extra_model, "exactly three"))
         for value, message in cases:
-            with self.subTest(message=message):
-                with self.assertRaisesRegex(ConfigurationError, message):
-                    validate_configuration(value)
+            with self.subTest(message=message), self.assertRaisesRegex(ConfigurationError, message):
+                validate_configuration(value)
 
     def test_invalid_role_identifiers_and_reserved_graph_names(self):
         for role in ("", "Upper", "two-words", "has space", "1first", "a" * 33,
-                     "brief", "start", "end", "__start__", "__end__", "é", 1):
-            with self.subTest(role=role):
-                with self.assertRaisesRegex(ConfigurationError, "invalid role ID"):
-                    validate_configuration({"prompt": "Compare.", "models": {role: MODEL}})
+                     "brief", "start", "end", "__start__", "__end__",
+                     "transport", "base_url", "é", 1):
+            with self.subTest(role=role), self.assertRaisesRegex(ConfigurationError, "invalid role ID"):
+                validate_configuration({"prompt": "Compare.", "models": {role: MODEL}})
 
     def test_state_channel_names_are_reserved_in_both_role_maps(self):
         for role in ("iteration", "previous", "feedback", "analyses", "failures"):
             for field, entry in (("models", MODEL), ("roles", "Synthetic role instructions.")):
-                with self.subTest(role=role, field=field):
-                    with self.assertRaisesRegex(ConfigurationError, "graph state-channel names"):
-                        validate_configuration({"prompt": "Synthetic task.", field: {role: entry}})
+                with (
+                    self.subTest(role=role, field=field),
+                    self.assertRaisesRegex(ConfigurationError, "graph state-channel names"),
+                ):
+                    validate_configuration({"prompt": "Synthetic task.", field: {role: entry}})
 
     def test_role_identifier_boundaries(self):
         value = custom_configuration()
@@ -228,13 +235,30 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIn("a" * 32, validate_configuration(value)["roles"])
 
     def test_invalid_model_strings_and_types(self):
-        for model in ("", "claude", "anthropic/", "/model", "a/b/c", "a/b;echo", "a/$(cmd)",
+        for model in ("", "claude", "anthropic/", "/model", "openai/a//b", "openai/a/",
+                      "openai/a:", "openai/:a", "openai/a:/b", "openai/../b",
+                      "a/b;echo", "a/$(cmd)", "https://example.com/model",
                       "https://example.invalid/model", "https/model", "a/b?key=synthetic",
                       "a/b\n", " a/b", "a/b c", "a/sk-synthetic", "a/api_key-synthetic",
                       "a/token@synthetic", None, 12, False, [], {}):
+            with self.subTest(model=model), self.assertRaisesRegex(ConfigurationError, "provider/model"):
+                validate_configuration({"prompt": "Compare.", "models": {"analyst": model}})
+
+    def test_openrouter_and_tagged_ollama_models_are_accepted(self):
+        accepted = (
+            "openrouter/anthropic/claude-sonnet-4-6",
+            "ollama/qwen2.5-coder:32b",
+            "openrouter/meta-llama/llama-3.3-70b-instruct:free",
+        )
+        for model in accepted:
             with self.subTest(model=model):
-                with self.assertRaisesRegex(ConfigurationError, "provider/model"):
-                    validate_configuration({"prompt": "Compare.", "models": {"analyst": model}})
+                resolved = validate_configuration({"prompt": "Compare.", "models": {"analyst": model}})
+                self.assertEqual(resolved["models"]["analyst"], model)
+                overridden = resolve_configuration(
+                    prompt="Compare.",
+                    model_overrides=[f"analyst={model}"],
+                )
+                self.assertEqual(overridden["models"]["analyst"], model)
 
     def test_malformed_field_types(self):
         for key, invalid_values in {
@@ -244,9 +268,8 @@ class ConfigurationTests(unittest.TestCase):
             "context_files": [None, "design.md", {}, [1], [None], [""], ["   "]],
         }.items():
             for invalid in invalid_values:
-                with self.subTest(key=key, invalid=invalid):
-                    with self.assertRaises(ConfigurationError):
-                        validate_configuration({"prompt": "Compare.", key: invalid})
+                with self.subTest(key=key, invalid=invalid), self.assertRaises(ConfigurationError):
+                    validate_configuration({"prompt": "Compare.", key: invalid})
         for value in (None, [], "text", 1):
             with self.assertRaisesRegex(ConfigurationError, "JSON object"):
                 validate_configuration(value)
@@ -329,17 +352,21 @@ class ConfigurationTests(unittest.TestCase):
         path.write_bytes(b"x" * (256 * 1024 + 1))
         with patch.object(Path, "open", side_effect=AssertionError("must not open oversize files")):
             for arguments in ({"config_path": path}, {"prompt_file": path}):
-                with self.subTest(arguments=list(arguments)):
-                    with self.assertRaisesRegex(ConfigurationError, "256 KiB"):
-                        resolve_configuration(**arguments)
+                with (
+                    self.subTest(arguments=list(arguments)),
+                    self.assertRaisesRegex(ConfigurationError, "256 KiB"),
+                ):
+                    resolve_configuration(**arguments)
 
     def test_secret_named_files_are_rejected_before_open(self):
         with patch.object(Path, "open", side_effect=AssertionError("must not open secret-named files")):
             for filename in (".env", ".env.local", "credentials.json", "secrets.txt", "id_rsa", "server.key"):
                 for key in ("config_path", "prompt_file"):
-                    with self.subTest(filename=filename, key=key):
-                        with self.assertRaisesRegex(ConfigurationError, "secret-named"):
-                            resolve_configuration(**{key: self.directory / filename})
+                    with (
+                        self.subTest(filename=filename, key=key),
+                        self.assertRaisesRegex(ConfigurationError, "secret-named"),
+                    ):
+                        resolve_configuration(**{key: self.directory / filename})
                 with self.assertRaisesRegex(ConfigurationError, "secret-named"):
                     resolve_configuration(prompt="Synthetic task.", context_files=[filename])
 
@@ -356,10 +383,28 @@ class ConfigurationTests(unittest.TestCase):
             SimpleNamespace(st_mode=stat.S_IFLNK, st_file_attributes=0),
             SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=0x400),
         ):
-            with patch.object(Path, "lstat", return_value=info):
-                with patch.object(Path, "open", side_effect=AssertionError("must not open links")):
-                    with self.assertRaisesRegex(ConfigurationError, "symbolic links or reparse points"):
-                        resolve_configuration(prompt_file=self.directory / "linked.txt")
+            with (
+                patch.object(Path, "lstat", return_value=info),
+                patch.object(Path, "open", side_effect=AssertionError("must not open links")),
+                self.assertRaisesRegex(ConfigurationError, "symbolic links or reparse points"),
+            ):
+                resolve_configuration(prompt_file=self.directory / "linked.txt")
+
+    def test_real_symlinked_prompt_or_parent_inside_tempdir_is_rejected(self):
+        real_file = self.directory / "real.txt"
+        real_file.write_text("Synthetic task.", encoding="utf-8")
+        linked_file = self.directory / "link.txt"
+        linked_file.symlink_to(real_file)
+        with self.assertRaisesRegex(ConfigurationError, "symbolic links or reparse points"):
+            resolve_configuration(prompt_file=linked_file)
+
+        real_dir = self.directory / "real_dir"
+        real_dir.mkdir()
+        (real_dir / "task.txt").write_text("Synthetic task.", encoding="utf-8")
+        linked_dir = self.directory / "linked_dir"
+        linked_dir.symlink_to(real_dir)
+        with self.assertRaisesRegex(ConfigurationError, "symbolic links or reparse points"):
+            resolve_configuration(prompt_file=linked_dir / "task.txt")
 
     def test_intake_is_absent_unless_enabled_and_survives_a_resolved_roundtrip(self):
         prompt = "Compare synthetic alternatives."
@@ -368,14 +413,14 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(plain, validate_configuration({"prompt": prompt, "intake": False}))
         self.assertEqual(plain, validate_configuration(dict(plain, intake=False)))
         default = validate_configuration({"prompt": prompt, "intake": True})
-        self.assertEqual("anthropic/claude-opus-5-5", default["intake"]["model"])
+        self.assertEqual("anthropic/claude-opus-4-6", default["intake"]["model"])
         self.assertTrue(default["intake"]["instructions"].strip())
         self.assertEqual(default, validate_configuration(default))
         custom = validate_configuration({"prompt": prompt, "intake": {"model": MODEL}})
         self.assertEqual({"model": MODEL, "instructions": default["intake"]["instructions"]},
                          custom["intake"])
         worded = validate_configuration({"prompt": prompt, "intake": {"instructions": " Ask about scope. "}})
-        self.assertEqual({"model": "anthropic/claude-opus-5-5", "instructions": "Ask about scope."},
+        self.assertEqual({"model": "anthropic/claude-opus-4-6", "instructions": "Ask about scope."},
                          worded["intake"])
         self.assertEqual(dict(plain, intake=default["intake"]), default,
                          "Enabling the intake must not change the council's own roles or models")
@@ -422,9 +467,11 @@ class ConfigurationTests(unittest.TestCase):
             (["intake=synthetic/a", "intake=synthetic/b"], "Duplicate", {"intake": True}),
             (["intake=not a model"], "provider/model", {"intake": True}),
         ):
-            with self.subTest(diagnostic=diagnostic, arguments=arguments):
-                with self.assertRaisesRegex(ConfigurationError, diagnostic):
-                    resolve_configuration(prompt=prompt, model_overrides=overrides, **arguments)
+            with (
+                self.subTest(diagnostic=diagnostic, arguments=arguments),
+                self.assertRaisesRegex(ConfigurationError, diagnostic),
+            ):
+                resolve_configuration(prompt=prompt, model_overrides=overrides, **arguments)
 
     def test_reasoning_level_and_helpers_are_absent_unless_set_and_validated_together(self):
         prompt = "Compare synthetic alternatives."
@@ -434,7 +481,7 @@ class ConfigurationTests(unittest.TestCase):
         leveled = validate_configuration({"prompt": prompt, "reasoning": "medium", "advocate": True,
                                           "explainer": {"model": MODEL}})
         self.assertEqual("medium", leveled["reasoning"])
-        self.assertEqual("openai/gpt-6-astra", leveled["advocate"]["model"])
+        self.assertEqual("openai/gpt-5", leveled["advocate"]["model"])
         self.assertEqual(MODEL, leveled["explainer"]["model"])
         self.assertTrue(leveled["explainer"]["instructions"].strip())
         self.assertEqual(leveled, validate_configuration(leveled))
@@ -450,9 +497,11 @@ class ConfigurationTests(unittest.TestCase):
             ({"prompt": prompt, "reasoning": "low", "advocate": "yes"}, "true, false or an object"),
             ({"reasoning": "low"}, "prompt"),
         ):
-            with self.subTest(diagnostic=diagnostic):
-                with self.assertRaisesRegex(ConfigurationError, diagnostic):
-                    validate_configuration(value)
+            with (
+                self.subTest(diagnostic=diagnostic),
+                self.assertRaisesRegex(ConfigurationError, diagnostic),
+            ):
+                validate_configuration(value)
         for helper in ("advocate", "explainer"):
             with self.assertRaisesRegex(ConfigurationError, "invalid role ID"):
                 validate_configuration({"prompt": prompt, "models": {helper: MODEL}})
@@ -489,6 +538,64 @@ class ConfigurationTests(unittest.TestCase):
             resolve_configuration(declined, run_defaults=True, model_overrides=["advocate=synthetic/a"])
         with self.assertRaisesRegex(ConfigurationError, "needs the intake"):
             resolve_configuration(prompt=prompt, intake=False, reasoning="auto", run_defaults=True)
+
+    def test_transport_validation_and_resolution(self):
+        prompt = "Compare synthetic alternatives."
+        plain = validate_configuration({"prompt": prompt})
+        self.assertNotIn("transport", plain)
+        for mode in ("api", "amp"):
+            resolved = validate_configuration({"prompt": prompt, "transport": mode})
+            self.assertEqual(resolved["transport"], mode)
+            self.assertEqual(validate_configuration(resolved), resolved)
+        for bad in ("http", "API", "", None, 123, ["api"], "SYNTHETIC_PRIVATE_MARKER"):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ConfigurationError, "api or amp") as raised:
+                    validate_configuration({"prompt": prompt, "transport": bad})
+                self.assertNotIn("SYNTHETIC_PRIVATE_MARKER", str(raised.exception))
+
+        cfg = self.config_file({"prompt": prompt, "transport": "amp"})
+        self.assertEqual(resolve_configuration(cfg)["transport"], "amp")
+        self.assertEqual(resolve_configuration(cfg, transport="api")["transport"], "api")
+        bad_cfg = self.config_file({"prompt": prompt, "transport": "invalid"})
+        with self.assertRaisesRegex(ConfigurationError, "api or amp"):
+            resolve_configuration(bad_cfg, transport="api")
+
+    def test_base_url_validation_and_resolution(self):
+        prompt = "Compare synthetic alternatives."
+        for raw, expected in (
+            ("http://localhost:11434/v1", "http://localhost:11434/v1"),
+            ("https://openrouter.ai/api/v1/", "https://openrouter.ai/api/v1"),
+            ("HTTPS://api.example.com", "https://api.example.com"),
+        ):
+            resolved = validate_configuration({"prompt": prompt, "base_url": raw})
+            self.assertEqual(resolved["base_url"], expected)
+            self.assertEqual(validate_configuration(resolved), resolved)
+
+        for bad in (
+            "", "   ", None, 42,
+            "ftp://example.com/v1",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://",
+            "https://user:SYNTHETIC_SECRET@example.com/v1",
+            "https://SYNTHETIC_SECRET@example.com/v1",
+            "https://example.com/v1?api_key=SYNTHETIC_SECRET",
+            "https://example.com/v1#",
+            "https://example.com/v1#frag",
+            "https://example.com/has space",
+            "https://example.com:notaport/v1",
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ConfigurationError, "base_url") as raised:
+                    validate_configuration({"prompt": prompt, "base_url": bad})
+                self.assertNotIn("SYNTHETIC_SECRET", str(raised.exception))
+
+        cfg = self.config_file({"prompt": prompt, "base_url": "http://localhost:11434/v1"})
+        self.assertEqual(resolve_configuration(cfg)["base_url"], "http://localhost:11434/v1")
+        self.assertEqual(
+            resolve_configuration(cfg, api_base_url="https://api.example.com/v1/")["base_url"],
+            "https://api.example.com/v1",
+        )
 
 
 if __name__ == "__main__":

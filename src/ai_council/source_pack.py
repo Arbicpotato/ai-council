@@ -9,10 +9,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
 import re
 import stat
-
+import tempfile
+from pathlib import Path, PurePosixPath
 
 MAX_TOTAL_BYTES = 8_000_000  # Complete sources + all packs + manifest, not per file.
 MAX_EVIDENCE_LINES = 40
@@ -73,17 +73,52 @@ def _context_paths(values: object) -> list[str]:
     return paths
 
 
+def _is_os_symlink_prefix(part: Path) -> bool:
+    """Return True for POSIX OS-managed root/temp mount aliases (e.g. macOS /var -> private/var)."""
+    if os.name == "nt":
+        return False
+    if len(part.parts) == 2:
+        return True
+    temp_root = Path(os.path.abspath(tempfile.gettempdir()))
+    return part in temp_root.parents
+
+
+def _check_link_info(info: os.stat_result, *, allow_posix_symlink: bool = False) -> None:
+    if getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+        raise SourcePackError("Symbolic links and reparse points are not permitted")
+    if stat.S_ISLNK(info.st_mode) and not allow_posix_symlink:
+        raise SourcePackError("Symbolic links and reparse points are not permitted")
+
+
 def _no_links(path: Path) -> None:
-    """Reject symlinks and Windows reparse points, including ancestor junctions."""
+    """Reject symlinks and Windows reparse points, skipping POSIX OS-level mount aliases."""
     for part in reversed((path, *path.parents)):
         try:
             info = part.lstat()
         except FileNotFoundError:
             continue
-        if (stat.S_ISLNK(info.st_mode)
-                or getattr(info, "st_file_attributes", 0)
-                & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
-            raise SourcePackError("Symbolic links and reparse points are not permitted")
+        allow_os = os.name != "nt" and part != path and _is_os_symlink_prefix(part)
+        _check_link_info(info, allow_posix_symlink=allow_os)
+
+
+def _no_links_relative(base: Path, target: Path) -> None:
+    """Reject symlinks/reparse points between base and target and verify realpath containment."""
+    try:
+        rel = target.relative_to(base)
+    except ValueError:
+        raise SourcePackError("Path escaped its allowed directory") from None
+    current = base
+    for part in (None, *rel.parts):
+        current = current if part is None else current / part
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            continue
+        _check_link_info(info, allow_posix_symlink=False)
+    resolved_base = Path(os.path.realpath(base))
+    resolved_target = Path(os.path.realpath(target))
+    if not resolved_target.is_relative_to(resolved_base):
+        raise SourcePackError("Symbolic links and reparse points are not permitted")
 
 
 def _absolute_path(value: Path) -> Path:
@@ -92,7 +127,7 @@ def _absolute_path(value: Path) -> Path:
         raise SourcePackError("Parent traversal is not permitted")
     path = path.absolute()
     _no_links(path)
-    return path.resolve()
+    return path
 
 
 def _read_source(path: Path, limit: int) -> bytes:
@@ -187,8 +222,10 @@ def build_context_pack(root: Path, dest: Path, paths: list[str],
     sources, files, total = {}, {}, 0
     has_citable_text = False
     for relative in selected:
+        target = root / relative
+        _no_links_relative(root, target)
         try:
-            raw = _read_source(root / relative, MAX_TOTAL_BYTES - total)
+            raw = _read_source(target, MAX_TOTAL_BYTES - total)
         except OSError:
             raise SourcePackError(f"Context source is missing or unreadable: {relative}") from None
         try:
@@ -229,7 +266,7 @@ def build_context_pack(root: Path, dest: Path, paths: list[str],
     for relative, raw in outputs.items():
         target = dest / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        _no_links(target)
+        _no_links_relative(dest, target)
         with target.open("xb") as stream:
             stream.write(raw)
     return manifest
@@ -278,7 +315,9 @@ def validate_evidence(manifest: dict, run_dir: Path, evidence: dict) -> list[str
         return errors
     try:
         root = _absolute_path(run_dir)
-        raw = _read_source(root / "source" / relative, MAX_TOTAL_BYTES)
+        source_target = root / "source" / relative
+        _no_links_relative(root, source_target)
+        raw = _read_source(source_target, MAX_TOTAL_BYTES)
         if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
             return ["Snapshot source file is modified (sha256 mismatch)"]
         lines = _source_lines(raw)

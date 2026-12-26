@@ -6,6 +6,8 @@ param(
     [string]$Config,
     [string[]]$Model,
     [Alias('Context')][string[]]$ContextFiles,
+    [ValidateSet('api', 'amp')][string]$Transport,
+    [string]$BaseUrl,
     [switch]$PrepareOnly,
     [switch]$Resume,
     [switch]$SkipIntake,
@@ -16,52 +18,52 @@ param(
     [ValidateRange(1, 3)][int]$MaxIterations
 )
 $ErrorActionPreference = 'Stop'
-$local = Join-Path $env:LOCALAPPDATA 'AI-Council'
-$python = Join-Path $local 'venv\Scripts\python.exe'
-function Get-CouncilOrigin {
-    if (Test-Path -LiteralPath $python) {
-        & $python -B (Join-Path $PSScriptRoot 'workspace.py')
-        if ($LASTEXITCODE) { throw 'Cannot read workspace settings. Run setup.ps1.' }
-    }
-}
-$origin = Get-CouncilOrigin
-if (!$origin -or !(Test-Path -LiteralPath (Join-Path $local "$($origin.Substring(8))\models.json"))) {
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$local = if ($env:AI_COUNCIL_HOME) { $env:AI_COUNCIL_HOME } else { Join-Path $env:LOCALAPPDATA 'AI-Council' }
+$repoVenvPython = Join-Path $repoRoot '.venv\Scripts\python.exe'
+$venvPython = Join-Path $local 'venv\Scripts\python.exe'
+$python = if (Test-Path -LiteralPath $repoVenvPython) { $repoVenvPython } else { $venvPython }
+
+if (!(Test-Path -LiteralPath $python)) {
     & (Join-Path $PSScriptRoot 'setup.ps1')
-    $origin = Get-CouncilOrigin
-    if (!$origin) { throw 'Select a workspace with setup.ps1.' }
+    $python = if (Test-Path -LiteralPath $repoVenvPython) { $repoVenvPython } else { $venvPython }
+    if (!(Test-Path -LiteralPath $python)) { throw 'Python environment missing. Run launchers\setup.ps1.' }
 }
-$folder = Join-Path $local $origin.Substring(8)
-Write-Host "AI Council | $origin" -ForegroundColor Cyan
+
+$origin = (& $python -B -c "from ai_council.workspace import current_origin; print(current_origin())").Trim()
+$headerLabel = if ($origin) { $origin } else { 'api' }
+Write-Host "AI Council | $headerLabel" -ForegroundColor Cyan
+
 if ($Resume -and !$RunDirectory) { throw 'Specify -RunDirectory with -Resume.' }
 if (!$Resume -and !$Config -and !$PromptFile -and !$Prompt) {
     if ($FollowUp) { throw 'Use -Resume -RunDirectory <path> with -FollowUp.' }
     Write-Host 'Use only approved content. Do not enter personal data, secrets or credentials.'
-    $Prompt = Read-Host 'What should the council review? (Enter for the documentation example)'
-    if (!$Prompt) { $Prompt = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'council.example.json') | ConvertFrom-Json).prompt }
+    $Prompt = Read-Host 'What should the council review? (Enter for the example task)'
+    if (!$Prompt) {
+        $examplePath = Join-Path $repoRoot 'examples\council.example.json'
+        $Prompt = (Get-Content -Raw -LiteralPath $examplePath | ConvertFrom-Json).prompt
+    }
     $PSBoundParameters['Prompt'] = $Prompt
     if (!$PrepareOnly) {
-        $choice = Read-Host "Send this task to $origin and use model credits? [y/N, Enter prepares only]"
+        $choice = Read-Host "Send this task to $headerLabel and use model credits? [y/N, Enter prepares only]"
         if ($choice -in 'y','yes') { $View = $true } else { $PrepareOnly = $true }
     }
 }
-if (!$Resume -and !$Config) {
-    $Config = Join-Path $folder 'models.json'
-    $PSBoundParameters['Config'] = $Config
+
+if (!$Resume -and !$Config -and !$Transport -and !$BaseUrl -and $origin) {
+    $Transport = 'amp'
+    $PSBoundParameters['Transport'] = $Transport
 }
-if (!$PrepareOnly) {
-    & $python -B (Join-Path $PSScriptRoot 'configure.py') --check
-    if ($LASTEXITCODE) { throw 'Check your Amp CLI installation and workspace setup.' }
-}
-if (-not $RunDirectory) {
-    $RunDirectory = Join-Path $folder ('runs\' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-}
-$arguments = @('-B', (Join-Path $PSScriptRoot 'council.py'), '--run-dir', $RunDirectory)
+
+$arguments = @('-B', '-m', 'ai_council.cli')
 foreach ($entry in @(
-    @('Repo', '--repo'), @('Prompt', '--prompt'), @('PromptFile', '--prompt-file'), @('Config', '--config'),
-    @('Reasoning', '--reasoning'), @('FollowUp', '--follow-up'), @('MaxIterations', '--max-iterations')
+    @('Repo', '--repo'), @('RunDirectory', '--run-dir'), @('Prompt', '--prompt'),
+    @('PromptFile', '--prompt-file'), @('Config', '--config'), @('Reasoning', '--reasoning'),
+    @('FollowUp', '--follow-up'), @('MaxIterations', '--max-iterations'),
+    @('Transport', '--transport'), @('BaseUrl', '--base-url')
 )) {
     if ($PSBoundParameters.ContainsKey($entry[0])) {
-        $arguments += @($entry[1], (Get-Variable -Name $entry[0] -ValueOnly))
+        $arguments += @($entry[1], $PSBoundParameters[$entry[0]])
     }
 }
 foreach ($selection in $Model) { $arguments += @('--model', $selection) }
@@ -69,8 +71,9 @@ foreach ($selection in $ContextFiles) { $arguments += @('--context', $selection)
 if ($Resume) { $arguments += '--resume' }
 if ($PrepareOnly) { $arguments += '--prepare-only' }
 if ($SkipIntake) { $arguments += '--skip-intake' }
-if ($AcceptRecommendations) { $arguments += '--accept-recommendations' }
+if ($AcceptRecommendations) { $arguments += '--yes' }
 if ($View) { $arguments += '--view' }
+
 # Windows PowerShell 5 strips embedded quotes in native array arguments. Quote
 # each argument using Windows argv rules instead of altering the user's prompt.
 $quoted = foreach ($argument in $arguments) {

@@ -1,26 +1,27 @@
 """Static HTML views of saved council runs: one page per run and a decision log.
 
-Standard library only: no network, no JavaScript, no external fonts or images. Each run's
-state.json becomes a report.html beside it; the runs folder gets index.html and decisions.md.
-Every value read from state.json is treated as untrusted text and escaped before it is shown.
-Output is derived entirely from the state files, so regenerating gives the same bytes.
+Standard library only (plus workspace helpers): no network, no JavaScript, no
+external fonts or images. Each run's state.json becomes a report.html beside it;
+the runs folder gets index.html and decisions.md. Every value read from
+state.json is treated as untrusted text and escaped before it is shown. Output
+is derived entirely from the state files, so regenerating gives the same bytes.
 """
 
 from __future__ import annotations
 
 import argparse
-from contextlib import suppress
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import html
 import json
 import os
-from pathlib import Path
 import re
-from urllib.parse import quote
 import webbrowser
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import quote
 
-from workspace import AMP_URL, RUNS_DIR
+from .workspace import current_origin, get_runs_dir, validate_origin
 
 _THREAD_ID = re.compile(r"T-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 _CSP = "default-src 'none'; style-src 'unsafe-inline'"
@@ -48,7 +49,7 @@ _STATUS = {
 _UNKNOWN_STATUS = ("Status not recorded", "info")
 _DRAFT = {
     "iteration_limit": "Draft. The council reached its round limit and its checks did not "
-                       "accept this answer.",
+    "accept this answer.",
     "blocked": "Draft. The run stopped on an error, so the checks did not accept this answer.",
 }
 _DRAFT_DEFAULT = "Draft. The run has not finished, so the checks did not accept this answer."
@@ -175,7 +176,7 @@ def _cut(text: str, limit: int) -> str:
     """Shorten text to about limit characters, ending with an ellipsis when cut."""
     if len(text) <= limit:
         return text
-    head = text[:limit - 1]
+    head = text[: limit - 1]
     space = head.rfind(" ")
     if space >= limit - 25:
         head = head[:space]
@@ -190,8 +191,8 @@ def _parse_time(value: object) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(text)
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        parsed = parsed.astimezone(timezone.utc)
+            parsed = parsed.replace(tzinfo=UTC)
+        parsed = parsed.astimezone(UTC)
         parsed.timestamp()
     except (ValueError, OverflowError, OSError):
         return None
@@ -214,8 +215,14 @@ def _load_state(run_dir: Path) -> dict:
     except (OSError, ValueError, RecursionError) as error:
         raise ValueError(f"state.json in {run_dir.name!r} could not be read") from error
     if not isinstance(state, dict):
-        raise ValueError(f"state.json in {run_dir.name!r} is not a JSON object")
+        raise ValueError(f"state.json in {run_dir.name!r} is not a JSON object")  # noqa: TRY004
     return state
+
+
+def _resolve_amp_url(amp_url: str) -> str:
+    if amp_url:
+        return validate_origin(amp_url)
+    return current_origin()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -231,7 +238,7 @@ def _inline(text: str) -> str:
     parts: list[str] = []
     last = 0
     for match in _CODE_SPAN.finditer(text):
-        parts.append(_plain_inline(text[last:match.start()]))
+        parts.append(_plain_inline(text[last : match.start()]))
         parts.append(f"<code>{html.escape(match.group(1))}</code>")
         last = match.end()
     parts.append(_plain_inline(text[last:]))
@@ -283,7 +290,7 @@ def _markdown(text: str, top: int = 3) -> str:
                 closing = line.strip()
                 if closing.startswith(marker) and set(closing) == {marker[0]}:
                     break
-                code.append(line[min(indent, len(line) - len(line.lstrip(" "))):])
+                code.append(line[min(indent, len(line) - len(line.lstrip(" "))) :])
             out.append("<pre><code>" + html.escape("\n".join(code)) + "</code></pre>")
             blank = False
             continue
@@ -385,8 +392,10 @@ def _disagreements(state: dict) -> list[dict[str, str]] | None:
         return None
     found = []
     for item in state["disagreements"]:
-        fields = {key: _one_line(_dict(item).get(key))
-                  for key in ("topic", "positions", "chosen", "settle")}
+        fields = {
+            key: _one_line(_dict(item).get(key))
+            for key in ("topic", "positions", "chosen", "settle")
+        }
         if any(fields.values()):
             found.append(fields)
     return found
@@ -403,12 +412,13 @@ def _entry(run_dir: Path, state: dict) -> _Entry:
     if when is None:
         try:
             modified = (run_dir / "state.json").stat().st_mtime
-            when = datetime.fromtimestamp(modified, timezone.utc)
+            when = datetime.fromtimestamp(modified, UTC)
         except (OSError, ValueError, OverflowError):
-            when = datetime.fromtimestamp(0, timezone.utc)
+            when = datetime.fromtimestamp(0, UTC)
     prompt = _text(_dict(state.get("configuration")).get("prompt"))
-    answer = (_text(_dict(state.get("explainer")).get("plain_answer"))
-              or _text(_dict(state.get("coordinator")).get("summary")))
+    answer = _text(_dict(state.get("explainer")).get("plain_answer")) or _text(
+        _dict(state.get("coordinator")).get("summary")
+    )
     topics = tuple(
         (_cut(item["topic"] or "(no topic)", 140), _cut(item["chosen"], 200))
         for item in (_disagreements(state) or [])[:3]
@@ -447,8 +457,9 @@ def _page(title: str, body: str) -> str:
 
 
 def _notes(errors: object, label: str) -> str:
-    return "".join(f'<p class="note">{html.escape(label)}: {html.escape(line)}</p>\n'
-                   for line in _lines(errors))
+    return "".join(
+        f'<p class="note">{html.escape(label)}: {html.escape(line)}</p>\n' for line in _lines(errors)
+    )
 
 
 def _bullets(lines: list[str]) -> str:
@@ -474,8 +485,12 @@ def _header(state: dict, entry: _Entry) -> str:
     if isinstance(state.get("iterations"), list) and state["iterations"]:
         rounds = len(state["iterations"])
         meta.append(f"{rounds} debate round{'' if rounds == 1 else 's'}")
-    out = ['<p class="nav"><a href="../index.html">\u2190 All decisions</a></p>', "<header>",
-           f'<p class="meta">{_DOT.join(meta)}</p>', "<h1>The question</h1>"]
+    out = [
+        '<p class="nav"><a href="../index.html">\u2190 All decisions</a></p>',
+        "<header>",
+        f'<p class="meta">{_DOT.join(meta)}</p>',
+        "<h1>The question</h1>",
+    ]
 
     prompt = _text(_dict(state.get("configuration")).get("prompt"))
     rows = prompt.split("\n")
@@ -486,8 +501,10 @@ def _header(state: dict, entry: _Entry) -> str:
     else:
         preview = _cut("\n".join(rows[:4]), 400).rstrip("\u2026. ") + " \u2026"
         out.append(f'<div class="question">{html.escape(preview)}</div>')
-        out.append('<details class="inline"><summary>Show the whole question</summary>'
-                   f'<div class="question">{html.escape(prompt)}</div></details>')
+        out.append(
+            '<details class="inline"><summary>Show the whole question</summary>'
+            f'<div class="question">{html.escape(prompt)}</div></details>'
+        )
 
     if entry.level:
         reasoning = _dict(state.get("reasoning"))
@@ -524,8 +541,10 @@ def _plain_section(state: dict, status: str) -> str:
             out.append("<h3>What to do first</h3>\n" + _markdown(next_step, 4))
     elif summary:
         if isinstance(state.get("explainer"), dict):
-            out.append('<p class="note">No plain-language version was saved, so this is the '
-                       "coordinator's summary.</p>")
+            out.append(
+                '<p class="note">No plain-language version was saved, so this is the '
+                "coordinator's summary.</p>"
+            )
         out.append(_markdown(summary, 4))
     else:
         out.append(f"<p>{_NO_ANSWER}</p>")
@@ -549,8 +568,7 @@ def _disagreement_section(state: dict, status: str) -> str:
             if item["chosen"]:
                 rows.append(f'<div><span class="k">Chosen:</span> {_inline(item["chosen"])}</div>')
             if item["settle"]:
-                rows.append('<div><span class="k">To settle it:</span> '
-                            f'{_inline(item["settle"])}</div>')
+                rows.append(f'<div><span class="k">To settle it:</span> {_inline(item["settle"])}</div>')
             out.append("<li>" + "".join(rows) + "</li>")
         out.append("</ul>")
         if len(found) > 3:
@@ -576,8 +594,7 @@ def _advocate_section(state: dict) -> str:
         if response is None:
             rows = [f'<div>{_badge("Not answered", "warn")} {_inline(_one_line(claim))}</div>']
         else:
-            words, tone = _VERDICT.get(_text(response.get("verdict")).lower(),
-                                       ("Answered", "info"))
+            words, tone = _VERDICT.get(_text(response.get("verdict")).lower(), ("Answered", "info"))
             rows = [f"<div>{_badge(words, tone)} {_inline(_one_line(claim))}</div>"]
         if_right = _one_line(objection.get("if_right"))
         if if_right:
@@ -612,8 +629,10 @@ def _intake_section(state: dict) -> str:
                 continue
             source = _ANSWER_SOURCE.get(_text(answer.get("source")).lower(), "")
             label = f' <span class="src">({source})</span>' if source else ""
-            rows.append(f"<dt>{_inline(question or '(question not recorded)')}</dt>\n"
-                        f"<dd>{_inline(_one_line(reply) or '(no answer)')}{label}</dd>")
+            rows.append(
+                f"<dt>{_inline(question or '(question not recorded)')}</dt>\n"
+                f"<dd>{_inline(_one_line(reply) or '(no answer)')}{label}</dd>"
+            )
     if not rows and not notes:
         return ""
     body = "<dl>\n" + "\n".join(rows) + "\n</dl>\n" if rows else ""
@@ -633,8 +652,7 @@ def _follow_up_section(state: dict) -> str:
         body = _markdown(reply, 4) if reply else "<p>(no answer)</p>"
         if item.get("needs_new_run") is True:
             body += '\n<p class="note">This needs a new council run to answer properly.</p>'
-        rows.append(f"<dt>{_inline(question or '(question not recorded)')}{when}</dt>\n"
-                    f"<dd>{body}</dd>")
+        rows.append(f"<dt>{_inline(question or '(question not recorded)')}{when}</dt>\n<dd>{body}</dd>")
     if not rows:
         return ""
     body = "\n".join(rows)
@@ -650,8 +668,12 @@ def _recommendations(coordinator: dict) -> str:
         if not title and not rationale:
             continue
         decision = _DECISION.get(_text(item.get("decision")).lower())
-        rows = [f"<div>{_badge(*decision) + ' ' if decision else ''}"
-                f"<strong>{_inline(title or '(untitled)')}</strong></div>"]
+        rows = [
+            (
+                f"<div>{_badge(*decision) + ' ' if decision else ''}"
+                f"<strong>{_inline(title or '(untitled)')}</strong></div>"
+            )
+        ]
         if rationale:
             rows.append(f"<div>{_inline(_one_line(rationale))}</div>")
         for label, key in (("Risks", "risks"), ("How to check", "validation")):
@@ -662,7 +684,7 @@ def _recommendations(coordinator: dict) -> str:
     return '<ul class="tight">\n' + "\n".join(items) + "\n</ul>" if items else ""
 
 
-def _participants(state: dict) -> str:
+def _participants(state: dict, amp_url: str = "") -> str:
     configuration = _dict(state.get("configuration"))
     threads = _dict(state.get("threads"))
     models = _dict(configuration.get("models")) or _dict(state.get("models"))
@@ -673,6 +695,7 @@ def _participants(state: dict) -> str:
             people.setdefault(helper, model)
     for role in threads:
         people.setdefault(role, "")
+    is_api = configuration.get("transport") == "api"
     items = []
     for role, model in people.items():
         name = _one_line(role)
@@ -680,14 +703,23 @@ def _participants(state: dict) -> str:
         row = f"<strong>{html.escape(label)}</strong>{_DOT}"
         row += f"<code>{html.escape(model)}</code>" if model else "model not recorded"
         thread = threads.get(role)
-        if AMP_URL and state.get("amp_url") == AMP_URL and isinstance(thread, str) and _THREAD_ID.fullmatch(thread):
-            row += (f'{_DOT}<a href="{AMP_URL}/threads/{thread}" '
-                    'rel="noopener noreferrer">Open the conversation</a>')
+        if (
+            not is_api
+            and amp_url
+            and state.get("amp_url") == amp_url
+            and isinstance(thread, str)
+            and _THREAD_ID.fullmatch(thread)
+        ):
+            safe_url = html.escape(amp_url, quote=True)
+            row += (
+                f'{_DOT}<a href="{safe_url}/threads/{thread}" '
+                'rel="noopener noreferrer">Open the conversation</a>'
+            )
         items.append(f"<li>{row}</li>")
     return "<ul>\n" + "\n".join(items) + "\n</ul>" if items else ""
 
 
-def _collapsed(state: dict) -> str:
+def _collapsed(state: dict, amp_url: str = "") -> str:
     coordinator = _dict(state.get("coordinator"))
     answer = _text(coordinator.get("answer"))
     unresolved = _lines(coordinator.get("unresolved"))
@@ -695,27 +727,32 @@ def _collapsed(state: dict) -> str:
         ("Full answer", _markdown(answer) if answer else ""),
         ("Recommendations", _recommendations(coordinator)),
         ("Still uncertain", _bullets(unresolved) if unresolved else ""),
-        ("Who took part", _participants(state)),
+        ("Who took part", _participants(state, amp_url=amp_url)),
     )
-    return "\n".join(f"<details>\n<summary>{title}</summary>\n{body}\n</details>"
-                     for title, body in blocks if body)
+    return "\n".join(
+        f"<details>\n<summary>{title}</summary>\n{body}\n</details>" for title, body in blocks if body
+    )
 
 
 def _footer(state: dict) -> str:
-    out = ["<footer>", "<p>This is a reasoned answer from AI models. It has not been "
-           "independently verified.</p>"]
+    out = [
+        "<footer>",
+        "<p>This is a reasoned answer from AI models. It has not been independently verified.</p>",
+    ]
     errors = _lines(state.get("verification_errors"))
     if errors:
         count = "1 check did not pass" if len(errors) == 1 else f"{len(errors)} checks did not pass"
         items = "".join(f"<li>{html.escape(line)}</li>\n" for line in errors)
-        out.append(f"<details open>\n<summary>{count}</summary>\n<ul>\n{items}</ul>\n</details>"
-                   if len(errors) <= 3 else
-                   f"<details>\n<summary>{count}</summary>\n<ul>\n{items}</ul>\n</details>")
+        out.append(
+            f"<details open>\n<summary>{count}</summary>\n<ul>\n{items}</ul>\n</details>"
+            if len(errors) <= 3
+            else f"<details>\n<summary>{count}</summary>\n<ul>\n{items}</ul>\n</details>"
+        )
     out.append("</footer>")
     return "\n".join(out)
 
 
-def _run_page(state: dict, entry: _Entry) -> str:
+def _run_page(state: dict, entry: _Entry, amp_url: str = "") -> str:
     parts = (
         _header(state, entry),
         _plain_section(state, entry.status),
@@ -723,7 +760,7 @@ def _run_page(state: dict, entry: _Entry) -> str:
         _advocate_section(state),
         _intake_section(state),
         _follow_up_section(state),
-        _collapsed(state),
+        _collapsed(state, amp_url=amp_url),
         _footer(state),
     )
     title = entry.question or f"Council run {entry.folder}"
@@ -739,8 +776,10 @@ def _decision_label(status: str) -> str:
 
 
 def _index_page(entries: list[_Entry], unreadable: list[str]) -> str:
-    out = ['<h1 class="title">Decision log</h1>',
-           '<p class="meta">What the council was asked and what it answered. Newest first.</p>']
+    out = [
+        '<h1 class="title">Decision log</h1>',
+        '<p class="meta">What the council was asked and what it answered. Newest first.</p>',
+    ]
     if not entries:
         out.append("<p>No saved runs yet.</p>")
     for entry in entries:
@@ -751,11 +790,16 @@ def _index_page(entries: list[_Entry], unreadable: list[str]) -> str:
         meta.append(f'<span class="folder">{html.escape(entry.folder)}</span>')
         link = html.escape(quote(entry.folder) + "/report.html")
         question = html.escape(entry.question or "Question not recorded")
-        out += ["<article>", f'<p class="meta">{_DOT.join(meta)}</p>',
-                f'<h2><a href="{link}">{question}</a></h2>']
+        out += [
+            "<article>",
+            f'<p class="meta">{_DOT.join(meta)}</p>',
+            f'<h2><a href="{link}">{question}</a></h2>',
+        ]
         if entry.decision:
-            out.append(f'<p><span class="k">{_decision_label(entry.status)}:</span> '
-                       f"{html.escape(entry.decision)}</p>")
+            out.append(
+                f'<p><span class="k">{_decision_label(entry.status)}:</span> '
+                f"{html.escape(entry.decision)}</p>"
+            )
         else:
             out.append(f'<p class="note">{_NO_ANSWER}</p>')
         if entry.disagreements:
@@ -766,13 +810,17 @@ def _index_page(entries: list[_Entry], unreadable: list[str]) -> str:
             out.append("</ul>")
         out.append("</article>")
     if unreadable:
-        out.append("<section>\n<h2>Could not be read</h2>\n"
-                   '<p class="note">These run folders have a state.json that is damaged or not '
-                   "in the expected form.</p>\n<ul>")
+        out.append(
+            "<section>\n<h2>Could not be read</h2>\n"
+            '<p class="note">These run folders have a state.json that is damaged or not '
+            "in the expected form.</p>\n<ul>"
+        )
         out += [f"<li>{html.escape(name)}</li>" for name in unreadable]
         out.append("</ul>\n</section>")
-    out.append("<footer><p>Made from each run's saved state.json. These are reasoned answers "
-               "from AI models, not independently verified.</p></footer>")
+    out.append(
+        "<footer><p>Made from each run's saved state.json. These are reasoned answers "
+        "from AI models, not independently verified.</p></footer>"
+    )
     return _page("Decision log", "\n".join(out))
 
 
@@ -782,8 +830,12 @@ def _md(text: str) -> str:
 
 
 def _decisions_markdown(entries: list[_Entry], unreadable: list[str]) -> str:
-    out = ["# Decision log", "",
-           "What the council was asked and what it answered. Newest first.", ""]
+    out = [
+        "# Decision log",
+        "",
+        "What the council was asked and what it answered. Newest first.",
+        "",
+    ]
     if not entries:
         out += ["No saved runs yet.", ""]
     for entry in entries:
@@ -825,24 +877,26 @@ def _write_text(path: Path, text: str) -> None:
         raise
 
 
-def render_run(run_dir: Path) -> Path:
+def render_run(run_dir: Path, amp_url: str = "") -> Path:
     """Write report.html from the run's state.json and return its path.
 
     Raises ValueError when state.json is missing, unreadable or not a JSON object.
     """
     run_dir = Path(run_dir)
+    origin = _resolve_amp_url(amp_url)
     state = _load_state(run_dir)
     target = run_dir / "report.html"
-    _write_text(target, _run_page(state, _entry(run_dir, state)))
+    _write_text(target, _run_page(state, _entry(run_dir, state), amp_url=origin))
     return target
 
 
-def render_index(runs_root: Path) -> Path:
+def render_index(runs_root: Path, amp_url: str = "") -> Path:
     """Render every run under runs_root, then write index.html and decisions.md there.
 
     A run folder whose state.json cannot be used is listed by name instead of stopping the page.
     """
     runs_root = Path(runs_root)
+    origin = _resolve_amp_url(amp_url)
     entries: list[_Entry] = []
     unreadable: list[str] = []
     for child in sorted(runs_root.iterdir(), key=lambda path: path.name):
@@ -852,7 +906,7 @@ def render_index(runs_root: Path) -> Path:
             if child.is_symlink() or child.is_junction():
                 raise ValueError("linked folders are not followed")
             state = _load_state(child)
-            render_run(child)
+            render_run(child, amp_url=origin)
             entries.append(_entry(child, state))
         except Exception:  # noqa: BLE001 - one bad run must not break the whole page
             unreadable.append(_one_line(child.name) or "(unnamed folder)")
@@ -863,22 +917,32 @@ def render_index(runs_root: Path) -> Path:
     return target
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> int:
     """Command line: render the decision log and print the path of index.html."""
     parser = argparse.ArgumentParser(
-        description="Turn saved council runs into pages you can open in a browser.")
-    parser.add_argument("--runs-root", type=Path,
-                        default=RUNS_DIR, help="folder that holds the workspace's local runs")
-    parser.add_argument("--open", action="store_true",
-                        help="open the decision log in the default browser")
-    arguments = parser.parse_args()
-    if not arguments.runs_root.is_dir():
-        parser.error(f"runs folder not found: {arguments.runs_root}")
-    index = render_index(arguments.runs_root.resolve())
+        description="Turn saved council runs into pages you can open in a browser."
+    )
+    parser.add_argument(
+        "--runs-root",
+        type=Path,
+        default=None,
+        help="folder that holds the workspace's local runs",
+    )
+    parser.add_argument(
+        "--open",
+        action="store_true",
+        help="open the decision log in the default browser",
+    )
+    arguments = parser.parse_args(argv)
+    runs_root = arguments.runs_root if arguments.runs_root is not None else get_runs_dir()
+    if not runs_root.is_dir():
+        parser.error(f"runs folder not found: {runs_root}")
+    index = render_index(runs_root.resolve())
     print(index)
     if arguments.open:
         webbrowser.open(index.as_uri())
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

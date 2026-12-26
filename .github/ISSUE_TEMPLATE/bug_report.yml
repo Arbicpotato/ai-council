@@ -1,0 +1,60 @@
+name: Bug report
+description: Report a bug, regression, or cross-platform issue in AI Council
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please avoid pasting API keys, private source code, or customer/production data.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen instead.
+      placeholder: Running `ai-council --prepare-only ...` raised SourcePackError on ...
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Minimal command, configuration (with secrets redacted), or test case to reproduce.
+      render: bash
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      description: Output of `python --version` (Python 3.12+ required)
+      placeholder: "3.12.8"
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport backend
+      options:
+        - api (default HTTP API)
+        - amp (optional ai-council[amp])
+        - Offline (--prepare-only / view / setup)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output / diagnostics
+      description: Paste safe terminal output or relevant `state.json` status fields (redact any private text).
+      render: text

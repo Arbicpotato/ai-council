@@ -1,0 +1,45 @@
+name: Feature request
+description: Propose a new capability, transport provider, or workflow improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Note: AI Council is intentionally read-only and text-only (no autonomous tool execution, code edits, or web browsing by reviewer models).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What engineering review workflow or limitation does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the CLI flag, transport, validation check, or report improvement you have in mind.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Transport / LLM Provider
+        - CLI & Configuration
+        - Orchestration & Blind Critique
+        - Grounding & Source Snapshots
+        - HTML / Markdown Reports
+        - Documentation / Launchers
+    validations:
+      required: true
+  - type: checkboxes
+    id: invariants
+    attributes:
+      label: Safety & architecture alignment
+      options:
+        - label: Preserves read-only, text-only model execution (no tool calls or workspace writes)
+          required: false
+        - label: Preserves fail-closed RunLedger / state.json accounting
+          required: false

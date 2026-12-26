@@ -1,16 +1,18 @@
-﻿"""Dependency-free council configuration; diagnostics never include input text.
+"""Dependency-free council configuration; diagnostics never include input text.
 
-Only model identifiers are selected here. Provider connections, credentials and
-context-file content are outside this module's responsibility.
+Only model identifiers and transport settings are selected here. Provider
+credentials and context-file content are outside this module's responsibility.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import re
 import stat
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 
 class ConfigurationError(ValueError):
@@ -22,23 +24,23 @@ MAX_PROMPT_UNITS = 20_000
 MAX_ROLE_UNITS = 4_000
 
 _MODELS = (
-    "anthropic/claude-fable-5-2",
-    "google-vertex/gemini-4-carbon",
-    "anthropic/claude-opus-5-5",
-    "openai/gpt-6.1-sol",
+    "anthropic/claude-sonnet-4-6",
+    "google/gemini-2.5-pro",
+    "anthropic/claude-opus-4-6",
+    "openai/gpt-5",
 )
 _GENERAL_ROLES = (
-    ("analyst", "Analyze the task and compare credible alternatives. Explain the evidence, "
-     "tradeoffs and uncertainties that distinguish the options."),
-    ("critic", "Challenge assumptions, unsupported claims and proposed alternatives. "
+    ("analyst", ("Analyze the task and compare credible alternatives. Explain the evidence, "
+     "tradeoffs and uncertainties that distinguish the options.")),
+    ("critic", ("Challenge assumptions, unsupported claims and proposed alternatives. "
      "Identify counterexamples, missing evidence and risks; explain what would change "
-     "your assessment."),
-    ("practical", "Assess practicality: implementation steps, dependencies, effort, "
+     "your assessment.")),
+    ("practical", ("Assess practicality: implementation steps, dependencies, effort, "
      "operational constraints and validation. Prefer the smallest workable next step "
-     "and make unresolved requirements explicit."),
-    ("coordinator", "Synthesize the three specialists' analyses into an actionable answer. "
+     "and make unresolved requirements explicit.")),
+    ("coordinator", ("Synthesize the three specialists' analyses into an actionable answer. "
      "Resolve disagreements using evidence, retain material uncertainty and explain "
-     "the next steps and how to validate them."),
+     "the next steps and how to validate them.")),
 )
 # Helper agents work around the council of three specialists and a coordinator.
 # Each has its own thread and its own entry, not a role ID: default model and
@@ -47,18 +49,18 @@ _GENERAL_ROLES = (
 #   advocate  argues against the council's draft answer before the last round
 #   explainer rewrites the final answer in plain language
 _HELPERS = {
-    "intake": ("anthropic/claude-opus-5-5", (
+    "intake": ("anthropic/claude-opus-4-6", (
         "Find what the council would have to guess: the goal and why it matters, the form "
         "and depth of the deliverable, what is in and out of scope, constraints that must "
         "hold, how the user will judge the answer, and facts found in neither the task nor "
         "the context. Put the question whose answer changes the council's output most first."
     )),
-    "advocate": ("openai/gpt-6-astra", (
+    "advocate": ("openai/gpt-5", (
         "Make the strongest case that the draft answer is wrong, risky or solves the wrong "
         "problem. Attack the conclusion and the assumptions it rests on, not the wording. "
         "Raise only objections that would change what the user should do if they are right."
     )),
-    "explainer": ("anthropic/claude-sonnet-5-5", (
+    "explainer": ("anthropic/claude-sonnet-4-6", (
         "Rewrite the council's final answer for a reader who is not a specialist: everyday "
         "words, short sentences, the decision first. Give one concrete example when it makes "
         "the answer easier to follow. Change the wording, never the substance: add no claim, "
@@ -69,29 +71,32 @@ _HELPER_KEYS = frozenset(("model", "instructions"))
 # How much work the council does. "auto" lets the intake recommend a level that
 # the user confirms; a named level is fixed for the run.
 REASONING_LEVELS = ("low", "medium", "high")
-_INPUT_KEYS = frozenset(("prompt", "models", "roles", "context_files", "reasoning", *_HELPERS))
+TRANSPORT_MODES = ("api", "amp")
+_INPUT_KEYS = frozenset((
+    "prompt", "models", "roles", "context_files", "reasoning",
+    "transport", "base_url", *_HELPERS,
+))
 _NORMALIZED_KEYS = _INPUT_KEYS | {"mode"}
-# A resolved configuration carries a helper or "reasoning" only when it is set,
-# so runs saved before these existed keep their identity on resume. A run with
-# "reasoning" uses the current council protocol (levels, hidden authorship and
-# disagreements); a run without it keeps the protocol it was started with.
-_REQUIRED_RESOLVED_KEYS = _NORMALIZED_KEYS - {"reasoning", *_HELPERS}
+# A resolved configuration carries helpers, "reasoning", "transport", or "base_url"
+# only when set, so saved configurations keep their identity on resume.
+_REQUIRED_RESOLVED_KEYS = _NORMALIZED_KEYS - {"reasoning", "transport", "base_url", *_HELPERS}
 _ROLE_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}\Z", re.ASCII)
 _MODEL_PATTERN = re.compile(
-    r"[a-z][a-z0-9_-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z", re.ASCII
+    r"[a-z][a-z0-9_-]{0,63}/[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z", re.ASCII
 )
 _CREDENTIAL_PATTERN = re.compile(
     r"(?:^|[/._-])(?:sk[-_]|api[-_]?key|access[-_]?token|auth[-_]?token|"
-    r"password|passwd|secret|credential|bearer)(?:$|[/._-]|[A-Z0-9])", re.I
+    r"password|passwd|secret|credential|bearer)(?:$|[/._-]|[A-Z0-9])", re.IGNORECASE
 )
 _SECRET_NAME = re.compile(
     r"(?:^|[._-])(?:secrets?|credentials?|passwords?|passwd|tokens?|"
-    r"api[_-]?keys?|private[_-]?keys?)(?:$|[._-])", re.I
+    r"api[_-]?keys?|private[_-]?keys?)(?:$|[._-])", re.IGNORECASE
 )
 _SECRET_SUFFIXES = frozenset((".pem", ".key", ".pfx", ".p12", ".jks", ".kdbx"))
 _RESERVED_ROLES = frozenset((
     "brief", *_HELPERS, "start", "end", "__start__", "__end__",
     "iteration", "previous", "feedback", "analyses", "failures",
+    "transport", "base_url",
 ))
 
 
@@ -168,14 +173,61 @@ def _helper(name: str, value: object) -> dict | None:
 
 
 def _model(value: object) -> str:
-    if (not isinstance(value, str) or not _MODEL_PATTERN.fullmatch(value)
-            or value.split("/", 1)[0] in {"http", "https", "file", "ftp"}
-            or _CREDENTIAL_PATTERN.search(value)):
+    if (
+        not isinstance(value, str)
+        or not _MODEL_PATTERN.fullmatch(value)
+        or "://" in value
+        or "//" in value
+        or ".." in value
+        or value.endswith(("/", ":"))
+        or any(
+            not seg or seg.startswith(":") or seg.endswith(":")
+            for seg in value.split("/", 1)[1].split("/")
+        )
+        or value.split("/", 1)[0] in {"http", "https", "file", "ftp"}
+        or _CREDENTIAL_PATTERN.search(value)
+    ):
         raise ConfigurationError(
             "models values must be provider/model identifiers for already connected "
             "models, not commands, URLs or credentials."
         )
     return value
+
+
+def _transport(value: object) -> str:
+    if not isinstance(value, str) or value not in TRANSPORT_MODES:
+        raise ConfigurationError("transport must be api or amp.")
+    return value
+
+
+def _base_url(value: object) -> str:
+    message = "base_url must be an http:// or https:// URL without credentials, query, or fragment."
+    if not isinstance(value, str):
+        raise ConfigurationError(message)
+    url = value.strip()
+    if not url or any(ord(char) <= 32 or ord(char) == 127 for char in url):
+        raise ConfigurationError(message)
+    if "?" in url or "#" in url:
+        raise ConfigurationError(message)
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    try:
+        _ = parsed.port
+        host = parsed.hostname
+    except ValueError:
+        raise ConfigurationError(message) from None
+    if (
+        scheme not in {"http", "https"}
+        or parsed.username is not None
+        or parsed.password is not None
+        or "@" in parsed.netloc
+        or not parsed.netloc
+        or not host
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ConfigurationError(message)
+    return urlunsplit((scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
 
 
 def _secret_named(path: Path) -> bool:
@@ -258,19 +310,38 @@ def validate_configuration(value: dict) -> dict:
     for name in ("advocate", "explainer"):
         if name in normalized and "reasoning" not in normalized:
             raise ConfigurationError(f"{name} needs a reasoning level; add reasoning.")
+    if "transport" in value:
+        normalized["transport"] = _transport(value["transport"])
+    if "base_url" in value:
+        normalized["base_url"] = _base_url(value["base_url"])
     return normalized
+
+
+def _is_os_symlink_prefix(part: Path) -> bool:
+    if os.name == "nt":
+        return False
+    if len(part.parts) == 2:
+        return True
+    temp_root = Path(os.path.abspath(tempfile.gettempdir()))
+    return part in temp_root.parents
 
 
 def _read_text_file(value: Path, label: str) -> str:
     try:
-        path = Path(value).absolute()
+        raw_path = Path(value)
+        if ".." in raw_path.parts:
+            raise ConfigurationError(f"{label} must not use parent traversal.")
+        path = raw_path.absolute()
         if _secret_named(path):
             raise ConfigurationError(f"{label} cannot be a secret-named file or directory.")
-        # Check every ancestor as well as the leaf, including Windows junctions.
+        # Check leaf and non-OS-root ancestors, including Windows junctions.
         for part in (path, *path.parents):
             info = part.lstat()
-            if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0)
-                    & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+            if getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+                raise ConfigurationError(f"{label} must not use symbolic links or reparse points.")
+            if stat.S_ISLNK(info.st_mode):
+                if os.name != "nt" and part != path and _is_os_symlink_prefix(part):
+                    continue
                 raise ConfigurationError(f"{label} must not use symbolic links or reparse points.")
         before = path.lstat()
         if not stat.S_ISREG(before.st_mode):
@@ -316,6 +387,9 @@ def resolve_configuration(
     context_files: list[str] | None = None,
     intake: bool | None = None,
     reasoning: str | None = None,
+    transport: str | None = None,
+    base_url: str | None = None,
+    api_base_url: str | None = None,
     run_defaults: bool = False,
 ) -> dict:
     """Resolve file < CLI precedence, validate and return an independent dict.
@@ -329,12 +403,18 @@ def resolve_configuration(
     False disables the intake.
 
     ``reasoning`` fixes the level and wins over the config file.
+    ``transport`` (``"api"`` or ``"amp"``) and ``base_url``/``api_base_url``
+    win over the config file when supplied.
     ``run_defaults`` gives a custom prompt what a new command-line run starts
     with wherever the file is silent: the advocate, the explainer, and a
     reasoning level ("auto" when the intake is on to recommend one, else medium).
     """
     if prompt is not None and prompt_file is not None:
         raise ConfigurationError("Choose only one of prompt and prompt_file; they are mutually exclusive.")
+    if base_url is not None and api_base_url is not None and base_url != api_base_url:
+        raise ConfigurationError("Choose only one of base_url and api_base_url.")
+    effective_base_url = base_url if base_url is not None else api_base_url
+
     value = {}
     if config_path is not None:
         text = _read_text_file(config_path, "Config file")
@@ -347,7 +427,7 @@ def resolve_configuration(
         if not isinstance(value, dict):
             raise ConfigurationError("Config file must contain a JSON object.")
         _check_keys(value, _INPUT_KEYS, "Config file")
-        # Check field types before overrides; the CLI may supply the prompt.
+        # Check field types before overrides; the CLI may supply the prompt or flags.
         if "prompt" in value:
             _text(value["prompt"], "prompt", MAX_PROMPT_UNITS)
         for model in _role_map(value.get("models", {}), "models").values():
@@ -356,6 +436,10 @@ def resolve_configuration(
             _text(instructions, "Role instructions", MAX_ROLE_UNITS)
         if "context_files" in value:
             _context_list(value["context_files"])
+        if "transport" in value:
+            _transport(value["transport"])
+        if "base_url" in value:
+            _base_url(value["base_url"])
         for name in _HELPERS:
             if name in value:
                 _helper(name, value[name])
@@ -371,6 +455,10 @@ def resolve_configuration(
         value.setdefault("intake", True)
     if reasoning is not None:
         value["reasoning"] = reasoning
+    if transport is not None:
+        value["transport"] = transport
+    if effective_base_url is not None:
+        value["base_url"] = effective_base_url
     if run_defaults:
         value.setdefault("advocate", True)
         value.setdefault("explainer", True)
