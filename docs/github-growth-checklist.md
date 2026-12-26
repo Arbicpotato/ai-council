@@ -8,7 +8,7 @@ Use this checklist after pushing `feat/open-source-overhaul` and merging to `mai
 
 Before announcing the repository publicly, review commit `eec9766` ("Initial commit"):
 
-- Commit `eec9766` currently carries author `Your Name <raghav.arora@westpac.com.au>`.
+- Commit `eec9766` currently carries a placeholder author name and corporate author email (`<name>@<corporate-domain>`). Inspect it locally with `git show -s --format='%h %an <%ae>' eec9766`.
 - If you want to replace that corporate email and placeholder name with your personal public GitHub identity before promoting the repo:
   1. Use `git filter-repo` (recommended) or an interactive rebase from root (`git rebase -i --root` + `git commit --amend --reset-author`) on a backup branch first.
   2. Verify every commit author/committer email with `git log --format="%h %an <%ae> | %cn <%ce>"`.
