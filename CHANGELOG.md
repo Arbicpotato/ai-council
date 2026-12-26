@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.2.0] - 2026-12-26
+
+### Added
+- Cross-platform `src/ai_council/` Python package with `pyproject.toml` and unified `ai-council` CLI entrypoint (`run`, `view`, `setup`).
+- Narrow async `LLMTransport` protocol (`src/ai_council/transports/base.py`) and zero-bloat `ApiTransport` (`src/ai_council/transports/api.py`) supporting OpenAI, Anthropic, Google Gemini, OpenRouter, local Ollama, and custom `--base-url` endpoints.
+- Optional `[amp]` extra (`pip install "ai-council[amp]"`) isolating `AmpTransport` (`src/ai_council/transports/amp.py`) so core installations have no vendor SDK lock-in.
+- Cross-platform user data directories in `src/ai_council/workspace.py` (`AI_COUNCIL_HOME`, `$XDG_DATA_HOME/ai-council`, `~/Library/Application Support/ai-council`, `%LOCALAPPDATA%\AI-Council`).
+- Modular architecture split from the legacy monolith into `cli.py`, `config.py`, `source_pack.py`, `prompts.py`, `validation.py`, `ledger.py`, `orchestrator.py`, `report_md.py`, `view.py`, `workspace.py`, and `transports/`.
+- Multi-OS GitHub Actions CI matrix (`ubuntu-latest`, `macos-latest`, `windows-latest` across Python `3.12` and `3.13`) running `ruff`, `pytest`, and an offline `--prepare-only` smoke test.
+- Community health and documentation files: overhauled `README.md`, `docs/architecture.md`, `docs/windows-enterprise.md`, `docs/github-growth-checklist.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, and `.github/` issue/PR templates.
+
+### Changed
+- Fixed POSIX ancestor-symlink checks in `source_pack.py` and `config.py` so OS-managed mount aliases (e.g., `/var -> private/var` and `/tmp -> private/tmp` on macOS/Linux) work cleanly while repo-relative symlinks and Windows reparse points remain blocked.
+- Replaced non-standard default model IDs with public defaults (`anthropic/claude-sonnet-4-6`, `google/gemini-2.5-pro`, `anthropic/claude-opus-4-6`, `openai/gpt-5`) across `config.py` and `examples/council.example.json`.
+- Relocated Windows PowerShell/CMD helpers (`Start AI Council.cmd`, `run.ps1`, `setup.ps1`) under `launchers/` and updated them to support both `--transport api` and optional `[amp]`.
+
+### Security
+- Enforced `follow_redirects=False` and `tool_use`/`tool_calls` rejection in `ApiTransport`, while preserving zero-JS `CSP: default-src 'none'` static HTML sanitization in `view.py` and credential-path screening in `source_pack.py`.
+
+## [0.1.0] - 2026-12-21
+
+### Added
+- Initial Windows/Amp-coupled prototype with blind rotated peer critique, Devil's Advocate pass, SHA-256 line-level citation grounding, fail-closed `state.json` accounting, and static HTML decision log.
