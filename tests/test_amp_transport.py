@@ -294,7 +294,7 @@ class MissingAmpExtraTests(unittest.IsolatedAsyncioTestCase):
             tempfile.TemporaryDirectory(prefix="amp-missing-test-") as tmp,
             patch.dict(sys.modules, {"amp_sdk": None, "amp_sdk.core": None}),
             patch("builtins.__import__", side_effect=block_amp_sdk),
-            self.assertRaisesRegex(ConfigurationError, r"pip install 'ai-council\[amp\]'"),
+            self.assertRaisesRegex(ConfigurationError, r"pip install 'ai-council-cli\[amp\]'"),
         ):
             await transport.invoke(TransportRequest(prompt="hello", model=MODEL, cwd=Path(tmp)))
 

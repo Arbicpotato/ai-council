@@ -1,0 +1,24 @@
+"""Packaging metadata and version consistency tests."""
+
+from __future__ import annotations
+
+import tomllib
+import unittest
+from pathlib import Path
+
+import ai_council
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class PackagingTests(unittest.TestCase):
+    def test_pyproject_metadata_and_version_match_package(self) -> None:
+        data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        project = data["project"]
+        self.assertEqual(project["name"], "ai-council-cli")
+        self.assertEqual(project["version"], ai_council.__version__)
+        self.assertEqual(project["version"], "0.2.1")
+        self.assertEqual(project["scripts"]["ai-council"], "ai_council.cli:main")
+        self.assertEqual(project["scripts"]["ai-council-cli"], "ai_council.cli:main")
+        self.assertIn("Repository", project["urls"])
+        self.assertTrue(project["classifiers"])

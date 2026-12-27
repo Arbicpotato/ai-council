@@ -80,7 +80,7 @@ def _load_sdk():
         from amp_sdk import core as sdk_core
     except ImportError as exc:
         raise ConfigurationError(
-            "Amp transport requires the optional 'amp' extra: pip install 'ai-council[amp]'"
+            "Amp transport requires the optional 'amp' extra: pip install 'ai-council-cli[amp]'"
         ) from exc
     return amp_sdk, AmpOptions, sdk_core, create_user_message
 
