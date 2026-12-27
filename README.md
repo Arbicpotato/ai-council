@@ -11,7 +11,7 @@
 AI Council sends one engineering question and an immutable snapshot of selected files to three independent specialist models (**Analyst**, **Critic**, **Practical**) and a **Coordinator**, runs blind rotated peer critique where reviewers must identify a weakness even when agreeing, stress-tests the draft with a **Devil's Advocate**, and outputs a zero-JS static HTML decision log plus Markdown report. Reviewers never edit files, run commands, or browse the web.
 
 <p align="center">
-  <img src="docs/assets/report-preview.svg" alt="AI Council static HTML report preview showing consensus verdict, disagreements, devil's advocate objection, and exact file:line citations" width="840" />
+  <img src="docs/assets/terminal-demo.gif" alt="AI Council CLI demo running uvx ai-council-cli with blind rotated peer critique, Devil's Advocate objection, and SHA-256 citation grounding" width="840" />
 </p>
 
 ---
@@ -72,6 +72,10 @@ Want to inspect the exact files, line numbers, and SHA-256 snapshot *before* mak
 ```bash
 ai-council --prompt "Review src/api.py" --repo . --context src/api.py --prepare-only --run-dir ./preview
 ```
+
+<p align="center">
+  <img src="docs/assets/report-preview.svg" alt="AI Council static HTML report preview showing consensus verdict, disagreements, devil's advocate objection, and exact file:line citations" width="840" />
+</p>
 
 ---
 
@@ -190,7 +194,7 @@ Run data is stored outside your repository by default (`~/.local/share/ai-counci
 
 - **[Architecture Deep Dive](docs/architecture.md)** — LangGraph state machine, blind rotated critique, SHA-256 citation grounding, `RunLedger`, and `LLMTransport` boundary.
 - **[Windows & Enterprise Setup](docs/windows-enterprise.md)** — PowerShell launchers (`launchers/`), custom pip indices (`PIP_INDEX_URL`), corporate TLS certificates, and Amp workspaces.
-- **[Contributing Guide](CONTRIBUTING.md)** — Development setup, running tests & `ruff`, and pull request checklist.
+- **[Contributing Guide](CONTRIBUTING.md)** — Development setup, running tests & `ruff`, and pull request checklist ([starter issues](https://github.com/arora-raghav/ai-council/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) · [GitHub Discussions](https://github.com/arora-raghav/ai-council/discussions)).
 - **[Security Policy](SECURITY.md)** — Threat model, read-only boundaries, and vulnerability reporting.
 
 ## License
