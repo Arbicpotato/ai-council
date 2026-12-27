@@ -25,7 +25,12 @@ from ai_council.transports import (
     TransportRequest,
     TransportTimeoutError,
 )
-from ai_council.transports.amp import AmpCallError, AmpCallTimeoutError, _stop_process
+from ai_council.transports.amp import (
+    AmpCallError,
+    AmpCallTimeoutError,
+    _child_environment,
+    _stop_process,
+)
 
 TID = "T-00000000-0000-4000-8000-000000000001"
 OTHER_TID = "T-00000000-0000-4000-8000-000000000002"
@@ -632,6 +637,48 @@ class AmpAdapterIsolationTests(unittest.IsolatedAsyncioTestCase):
         proc = Mock(returncode=0, pid=999999)
         await _stop_process(proc)
         proc.kill.assert_not_called()
+
+    def test_child_environment_does_not_duplicate_case_insensitive_proxy_vars(self) -> None:
+        class _CaseInsensitiveEnv(dict):
+            def __contains__(self, key: object) -> bool:
+                return isinstance(key, str) and any(k.upper() == key.upper() for k in self)
+
+            def __getitem__(self, key: str) -> str:
+                for k, v in self.items():
+                    if k.upper() == key.upper():
+                        return v
+                raise KeyError(key)
+
+        win_env = _CaseInsensitiveEnv(
+            {
+                "AMP_API_KEY": "synthetic-secret",
+                "HTTPS_PROXY": "http://synthetic-proxy.invalid:8080",
+                "SystemRoot": r"C:\Windows",
+            }
+        )
+        with patch("ai_council.transports.amp.os", SimpleNamespace(name="nt", environ=win_env)):
+            self.assertEqual(
+                _child_environment(ORIGIN),
+                {
+                    "HTTPS_PROXY": "http://synthetic-proxy.invalid:8080",
+                    "SystemRoot": r"C:\Windows",
+                    "AMP_URL": ORIGIN,
+                    "AMP_SKIP_UPDATE_CHECK": "1",
+                    "AMP_REMOTE_CONTROL_TERMINAL": "0",
+                },
+            )
+
+        posix_env = {"https_proxy": "http://lower.invalid:8080", "AMP_API_KEY": "synthetic-secret"}
+        with patch("ai_council.transports.amp.os", SimpleNamespace(name="posix", environ=posix_env)):
+            self.assertEqual(
+                _child_environment(ORIGIN),
+                {
+                    "https_proxy": "http://lower.invalid:8080",
+                    "AMP_URL": ORIGIN,
+                    "AMP_SKIP_UPDATE_CHECK": "1",
+                    "AMP_REMOTE_CONTROL_TERMINAL": "0",
+                },
+            )
 
 
 class AmpExportVerificationTests(unittest.IsolatedAsyncioTestCase):

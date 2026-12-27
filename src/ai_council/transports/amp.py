@@ -57,6 +57,8 @@ _OS_ENV_NAMES = (
     "http_proxy",
     "no_proxy",
 )
+_OS_ENV_ALLOWLIST = frozenset(_OS_ENV_NAMES)
+_OS_ENV_ALLOWLIST_UPPER = frozenset(name.upper() for name in _OS_ENV_NAMES)
 
 
 class AmpCallError(TransportError):
@@ -113,7 +115,11 @@ def _settings(origin: str) -> dict:
 
 
 def _child_environment(origin: str, _options: object = None) -> dict[str, str]:
-    return {**{key: os.environ[key] for key in _OS_ENV_NAMES if key in os.environ}, **_env(origin)}
+    if os.name == "nt":
+        inherited = {key: value for key, value in os.environ.items() if key.upper() in _OS_ENV_ALLOWLIST_UPPER}
+    else:
+        inherited = {key: value for key, value in os.environ.items() if key in _OS_ENV_ALLOWLIST}
+    return {**inherited, **_env(origin)}
 
 
 def find_cli() -> Path:
