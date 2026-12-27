@@ -148,6 +148,10 @@ AI Council ships with a zero-bloat `ApiTransport` (`--transport api`, default) a
 | **Anthropic** | `anthropic/claude-sonnet-4-6`, `anthropic/claude-opus-4-6` | `ANTHROPIC_API_KEY` (or `AI_COUNCIL_API_KEY`) |
 | **Google Gemini** | `google/gemini-2.5-pro` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
 | **OpenRouter** | `openrouter/anthropic/claude-sonnet-4-6` | `OPENROUTER_API_KEY` |
+| **Groq** | `groq/llama-3.3-70b-versatile` | `GROQ_API_KEY` (or `AI_COUNCIL_API_KEY`) |
+| **DeepSeek** | `deepseek/deepseek-reasoner` | `DEEPSEEK_API_KEY` (or `AI_COUNCIL_API_KEY`) |
+| **Mistral** | `mistral/<model>` | `MISTRAL_API_KEY` (or `AI_COUNCIL_API_KEY`) |
+| **Together AI** | `together/<organization>/<model>` | `TOGETHER_API_KEY` (or `AI_COUNCIL_API_KEY`) |
 | **Local Ollama** | `ollama/qwen2.5-coder:32b` | Local Ollama server (`OLLAMA_HOST`, default `http://localhost:11434`) |
 | **Custom OpenAI / Anthropic Endpoint** | `openai/<model>` or `anthropic/<model>` | `--base-url https://your-gateway.example/v1` |
 | **Amp Workspace (optional extra)** | `provider/model` | `pip install "ai-council-cli[amp]"` + `ai-council setup --origin https://<workspace>.ampcode.app` |
