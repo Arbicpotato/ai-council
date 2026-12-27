@@ -14,7 +14,7 @@ import webbrowser
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import __version__, view
+from . import __version__, completions, view
 from .config import DEFAULT_CONFIGURATION, ConfigurationError, resolve_configuration, validate_configuration
 from .ledger import _local_file, save_json
 from .orchestrator import run_council
@@ -154,7 +154,7 @@ def _build_run_parser() -> argparse.ArgumentParser:
         prog="ai-council",
         description=(
             "Run a bounded, read-only multi-model engineering council. "
-            "Subcommands: run (default), view, setup."
+            "Subcommands: run (default), view, setup, completions."
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -241,6 +241,28 @@ def _build_setup_parser() -> argparse.ArgumentParser:
         help="List available models via the local Amp CLI without inference",
     )
     return parser
+
+
+def _build_completions_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ai-council completions",
+        description="Print a shell completion script.",
+    )
+    parser.add_argument("shell", choices=completions.SHELLS)
+    return parser
+
+
+def _handle_completions(args: argparse.Namespace) -> int:
+    run = _build_run_parser()
+    parsers = {
+        "": run,
+        "run": run,
+        "view": _build_view_parser(),
+        "setup": _build_setup_parser(),
+        "completions": _build_completions_parser(),
+    }
+    sys.stdout.write(completions.render(args.shell, parsers))
+    return 0
 
 
 def _handle_view(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -461,11 +483,13 @@ def _handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> in
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Unified CLI entrypoint for ``ai-council`` (supports ``run``, ``view``, ``setup``, and top-level flags)."""
+    """Unified CLI entrypoint for ``ai-council`` (``run``, ``view``, ``setup``, ``completions`` and top-level flags)."""
     tokens = list(sys.argv[1:] if argv is None else argv)
-    subcommand = tokens[0] if tokens and tokens[0] in {"run", "view", "setup"} else ""
+    subcommand = tokens[0] if tokens and tokens[0] in {"run", "view", "setup", "completions"} else ""
 
     try:
+        if subcommand == "completions":
+            return _handle_completions(_build_completions_parser().parse_args(tokens[1:]))
         if subcommand == "view":
             parser = _build_view_parser()
             args = parser.parse_args(tokens[1:])

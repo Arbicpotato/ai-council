@@ -40,6 +40,21 @@ class CliTests(unittest.TestCase):
         clean_env["AI_COUNCIL_HOME"] = str(self.home)
         self.enterContext(patch.dict(os.environ, clean_env, clear=True))
 
+    def test_completions_print_script_for_each_shell(self) -> None:
+        for shell, marker in (("bash", "complete -o default"), ("zsh", "#compdef"), ("fish", "complete -c")):
+            stdout = io.StringIO()
+            with self.subTest(shell=shell), contextlib.redirect_stdout(stdout):
+                self.assertEqual(0, cli.main(["completions", shell]))
+                script = stdout.getvalue()
+                self.assertIn(marker, script)
+                for word in ("prepare-only", "reasoning", "runs-root", "list-models"):
+                    self.assertIn(word, script)
+
+    def test_completions_reject_unknown_shell(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            cli.main(["completions", "tcsh"])
+        self.assertEqual(2, ctx.exception.code)
+
     def test_prepare_only_succeeds_offline_without_keys_or_amp_cli(self) -> None:
         run_dir = self.root / "prep-run"
         stdout = io.StringIO()
