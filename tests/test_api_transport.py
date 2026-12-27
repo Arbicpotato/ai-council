@@ -243,6 +243,44 @@ class ApiTransportTests(unittest.IsolatedAsyncioTestCase):
             ):
                 await transport.invoke(TransportRequest(prompt="hi", model="openai/gpt-5"))
 
+    async def test_compatible_provider_urls_and_env_var_order(self) -> None:
+        captured: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured["url"] = str(request.url)
+            captured["auth"] = request.headers.get("authorization")
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+        cases = [
+            ("groq", "GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions"),
+            ("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/chat/completions"),
+            ("mistral", "MISTRAL_API_KEY", "https://api.mistral.ai/v1/chat/completions"),
+            ("together", "TOGETHER_API_KEY", "https://api.together.ai/v1/chat/completions"),
+        ]
+        async with self._mock_client(handler) as client:
+            transport = ApiTransport(client=client)
+            for provider, env_var, url in cases:
+                request = TransportRequest(prompt="hi", model=f"{provider}/some-model")
+                both = {env_var: "own-key", "AI_COUNCIL_API_KEY": "shared-key"}
+                for env, key in ((both, "own-key"), ({"AI_COUNCIL_API_KEY": "shared-key"}, "shared-key")):
+                    with self.subTest(provider=provider, key=key), patch.dict(os.environ, env, clear=True):
+                        await transport.invoke(request)
+                        self.assertEqual(captured, {"url": url, "auth": f"Bearer {key}"})
+
+                with self.subTest(provider=provider, base_url=True), patch.dict(os.environ, both, clear=True):
+                    await transport.invoke(
+                        TransportRequest(prompt="hi", model=request.model, base_url="https://proxy.example/v1")
+                    )
+                    self.assertEqual(captured["url"], "https://proxy.example/v1/chat/completions")
+                    self.assertEqual(captured["auth"], "Bearer own-key")
+
+                with (
+                    self.subTest(provider=provider, missing_key=True),
+                    patch.dict(os.environ, {}, clear=True),
+                    self.assertRaisesRegex(TransportError, env_var),
+                ):
+                    await transport.invoke(request)
+
     async def test_tool_calls_and_tool_use_rejected(self) -> None:
         bad_payloads = [
             (

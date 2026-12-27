@@ -25,6 +25,13 @@ _ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 _OPENAI_COMPLETIONS_URL = "https://api.openai.com/v1/chat/completions"
 _OPENROUTER_COMPLETIONS_URL = "https://openrouter.ai/api/v1/chat/completions"
 _GOOGLE_COMPLETIONS_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+# provider prefix -> (default chat completions URL, API key env var)
+_COMPATIBLE_PROVIDERS = {
+    "groq": ("https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY"),
+    "deepseek": ("https://api.deepseek.com/chat/completions", "DEEPSEEK_API_KEY"),
+    "mistral": ("https://api.mistral.ai/v1/chat/completions", "MISTRAL_API_KEY"),
+    "together": ("https://api.together.ai/v1/chat/completions", "TOGETHER_API_KEY"),
+}
 _OLLAMA_DEFAULT_HOST = "http://localhost:11434"
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -82,6 +89,7 @@ def _resolve_route(
             "google": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_COUNCIL_API_KEY"),
             "google-vertex": ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_COUNCIL_API_KEY"),
             "ollama": ("AI_COUNCIL_API_KEY",),
+            **{name: (key, "AI_COUNCIL_API_KEY") for name, (_, key) in _COMPATIBLE_PROVIDERS.items()},
         }
         return ("openai", url, model_name, env_map.get(provider, ("OPENAI_API_KEY", "AI_COUNCIL_API_KEY")))
 
@@ -98,10 +106,13 @@ def _resolve_route(
         )
     if provider == "ollama":
         return ("openai", _ollama_completions_url(), model_name, ("AI_COUNCIL_API_KEY",))
+    if provider in _COMPATIBLE_PROVIDERS:
+        url, key = _COMPATIBLE_PROVIDERS[provider]
+        return ("openai", url, model_name, (key, "AI_COUNCIL_API_KEY"))
 
     raise TransportError(
         f"Unsupported API provider: {provider or model!r}; configure base_url or use "
-        "anthropic, openai, openrouter, google, or ollama"
+        "anthropic, openai, openrouter, google, groq, deepseek, mistral, together, or ollama"
     )
 
 
