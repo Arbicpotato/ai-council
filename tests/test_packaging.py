@@ -30,3 +30,12 @@ class PackagingTests(unittest.TestCase):
         self.assertNotIn("pip install ai-council\n", readme)
         self.assertNotIn('pip install "ai-council[amp]"', readme)
         self.assertNotIn("uvx ai-council ", readme)
+
+    def test_publish_workflow_uses_trusted_publishing_and_smoke_checks(self) -> None:
+        workflow = (REPO_ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+        self.assertIn("id-token: write", workflow)
+        self.assertIn("pypa/gh-action-pypi-publish@release/v1", workflow)
+        self.assertIn("name: pypi", workflow)
+        self.assertIn("twine check dist/*", workflow)
+        self.assertIn("ai-council --version", workflow)
+        self.assertIn("ai-council-cli --version", workflow)
