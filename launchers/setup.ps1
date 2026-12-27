@@ -36,7 +36,7 @@ if (!(Test-Path -LiteralPath $python)) {
     $python = Join-Path $venv 'Scripts\python.exe'
 }
 
-Write-Host 'Installing ai-council[amp] using your configured pip index...'
+Write-Host 'Installing ai-council-cli[amp] using your configured pip index...'
 Push-Location $repoRoot
 try {
     & $python -m pip --disable-pip-version-check --no-input install -q -e ".[amp]"

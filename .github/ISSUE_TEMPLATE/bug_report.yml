@@ -48,7 +48,7 @@ body:
       label: Transport backend
       options:
         - api (default HTTP API)
-        - amp (optional ai-council[amp])
+        - amp (optional ai-council-cli[amp])
         - Offline (--prepare-only / view / setup)
     validations:
       required: true

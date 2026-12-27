@@ -180,7 +180,7 @@ def _build_run_parser() -> argparse.ArgumentParser:
         "--transport",
         choices=("api", "amp"),
         default=None,
-        help="Model transport backend (default: api, or amp with optional ai-council[amp])",
+        help="Model transport backend (default: api, or amp with optional ai-council-cli[amp])",
     )
     parser.add_argument("--base-url", default=None, help="Override API base URL (e.g. OpenRouter/Ollama)")
     parser.add_argument("--view", action="store_true", help="Open the run's page in the browser afterwards")

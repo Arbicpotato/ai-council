@@ -20,8 +20,8 @@
   <rect x="0" y="0" width="1280" height="6" fill="url(#accent)"/>
 
   <!-- Left Column: Brand + Value Prop -->
-  <rect x="72" y="88" width="164" height="32" rx="16" fill="#172554" stroke="#3b82f6" stroke-width="1"/>
-  <text x="154" y="109" text-anchor="middle" class="mono" font-size="13" font-weight="700" fill="#93c5fd">pip install ai-council</text>
+  <rect x="72" y="88" width="224" height="32" rx="16" fill="#172554" stroke="#3b82f6" stroke-width="1"/>
+  <text x="184" y="109" text-anchor="middle" class="mono" font-size="13" font-weight="700" fill="#93c5fd">pip install ai-council-cli</text>
 
   <text x="72" y="190" class="sans" font-size="64" font-weight="800" fill="#f8fafc" letter-spacing="-1.5">AI Council</text>
   <text x="72" y="242" class="sans" font-size="23" fill="#cbd5e1">Multi-model engineering council for high-stakes</text>
