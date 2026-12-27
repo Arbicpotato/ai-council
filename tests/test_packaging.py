@@ -22,3 +22,11 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(project["scripts"]["ai-council-cli"], "ai_council.cli:main")
         self.assertIn("Repository", project["urls"])
         self.assertTrue(project["classifiers"])
+
+    def test_readme_does_not_instruct_bare_pip_or_uvx_ai_council(self) -> None:
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("pip install ai-council-cli", readme)
+        self.assertIn("uvx ai-council-cli", readme)
+        self.assertNotIn("pip install ai-council\n", readme)
+        self.assertNotIn('pip install "ai-council[amp]"', readme)
+        self.assertNotIn("uvx ai-council ", readme)

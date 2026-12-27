@@ -79,7 +79,7 @@ class LLMTransport(Protocol):
 
 - **Prompt Budget Guard**: `check_prompt_budget` rejects any prompt exceeding `MAX_SDK_PROMPT_UNITS = 140_000` UTF-16 code units before a network or subprocess call is made.
 - **`ApiTransport` (`transports/api.py`)**: Uses `httpx.AsyncClient` (`follow_redirects=False`) to call Anthropic (`/v1/messages`) or OpenAI-compatible (`/v1/chat/completions`) endpoints for `anthropic/`, `openai/`, `openrouter/`, `google/`, `ollama/`, or custom `--base-url` targets. Sends no `tools` schema, rejects responses containing `tool_use` or `tool_calls`, persists multi-turn history locally in `state.json` (`conversations[role]`), and never logs or stores API keys.
-- **`AmpTransport` (`transports/amp.py`)**: Installed via optional extra `pip install "ai-council[amp]"`. Lazily imports `amp_sdk`, isolates subprocess environment variables to an explicit OS/proxy/TLS allowlist, passes a strict tool-disabled settings file (`amp.tools.disable: ["*"]`, all MCP/permissions rejected), verifies `system/init` exposes `tools == []` and `mcp_servers == []`, and confirms the executed model via read-only `amp threads export`.
+- **`AmpTransport` (`transports/amp.py`)**: Installed via optional extra `pip install "ai-council-cli[amp]"`. Lazily imports `amp_sdk`, isolates subprocess environment variables to an explicit OS/proxy/TLS allowlist, passes a strict tool-disabled settings file (`amp.tools.disable: ["*"]`, all MCP/permissions rejected), verifies `system/init` exposes `tools == []` and `mcp_servers == []`, and confirms the executed model via read-only `amp threads export`.
 
 ---
 

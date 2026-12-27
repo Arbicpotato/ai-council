@@ -2,6 +2,7 @@
 
 **Bounded, read-only multi-model engineering council with blind rotated peer critique, Devil's Advocate review, and SHA-256 line-level citation grounding.**
 
+[![PyPI](https://img.shields.io/pypi/v/ai-council-cli.svg)](https://pypi.org/project/ai-council-cli/)
 [![CI](https://github.com/arora-raghav/ai-council/actions/workflows/ci.yml/badge.svg)](https://github.com/arora-raghav/ai-council/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-green.svg)](LICENSE)
@@ -20,11 +21,11 @@ AI Council sends one engineering question and an immutable snapshot of selected 
 **1. Install** (Python 3.12+):
 
 ```bash
-pip install ai-council
+pip install ai-council-cli
 # Or run directly from a local clone:
 pip install -e .
 # Or run without permanent install:
-uvx ai-council --help
+uvx ai-council-cli --help
 ```
 
 **2. Set your provider API key(s):**
@@ -138,7 +139,7 @@ AI Council ships with a zero-bloat `ApiTransport` (`--transport api`, default) a
 | **OpenRouter** | `openrouter/anthropic/claude-sonnet-4-6` | `OPENROUTER_API_KEY` |
 | **Local Ollama** | `ollama/qwen2.5-coder:32b` | Local Ollama server (`OLLAMA_HOST`, default `http://localhost:11434`) |
 | **Custom OpenAI / Anthropic Endpoint** | `openai/<model>` or `anthropic/<model>` | `--base-url https://your-gateway.example/v1` |
-| **Amp Workspace (optional extra)** | `provider/model` | `pip install "ai-council[amp]"` + `ai-council setup --origin https://<workspace>.ampcode.app` |
+| **Amp Workspace (optional extra)** | `provider/model` | `pip install "ai-council-cli[amp]"` + `ai-council setup --origin https://<workspace>.ampcode.app` |
 
 ---
 
