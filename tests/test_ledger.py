@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -320,7 +321,12 @@ def test_symlinked_run_dir_is_rejected(tmp_path: Path) -> None:
     real_dir = tmp_path / "real_run"
     real_dir.mkdir()
     linked_dir = tmp_path / "linked_run"
-    linked_dir.symlink_to(real_dir)
+    try:
+        linked_dir.symlink_to(real_dir, target_is_directory=True)
+    except OSError as exc:
+        if os.name == "nt":
+            pytest.skip(f"OS symlink creation is unavailable on this Windows host: {exc}")
+        raise
 
     config = _sample_configuration(transport="api")
     manifest = _sample_manifest(config)

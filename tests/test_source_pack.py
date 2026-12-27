@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import os
 import stat
 import subprocess
 import tempfile
@@ -44,27 +45,35 @@ class ContextPackTests(unittest.TestCase):
         citation.update(changes)
         return citation
 
+    def _symlink(self, link: Path, target: Path, *, target_is_directory: bool = False) -> None:
+        try:
+            link.symlink_to(target, target_is_directory=target_is_directory)
+        except OSError as exc:
+            if os.name == "nt":
+                self.skipTest(f"OS symlink creation is unavailable on this Windows host: {exc}")
+            raise
+
     def test_works_inside_os_symlinked_temp_root_but_rejects_local_symlink(self):
         # Running inside tempfile.TemporaryDirectory() on macOS (/var -> private/var) must succeed
         self.write("docs/design.md", b"Heading\nSynthetic design\n")
         manifest = self.build(["docs/design.md"])
         self.assertIn("docs/design.md", manifest["files"])
         # A symlink created inside the repo root must still be rejected
-        (self.repo / "docs" / "link.md").symlink_to(self.repo / "docs" / "design.md")
+        self._symlink(self.repo / "docs" / "link.md", self.repo / "docs" / "design.md")
         with self.assertRaisesRegex(sp.SourcePackError, "Symbolic links"):
             self.build(["docs/link.md"], dest=self.repo / "runs" / "sym")
 
     def test_real_symlinked_root_dir_and_dest_are_rejected(self):
         self.write("docs/design.md", b"Heading\nSynthetic design\n")
         linked_repo = self.root / "linked_context"
-        linked_repo.symlink_to(self.repo)
+        self._symlink(linked_repo, self.repo, target_is_directory=True)
         with self.assertRaisesRegex(sp.SourcePackError, "Symbolic links"):
             self.build(["docs/design.md"], root=linked_repo, dest=self.root / "runs" / "sym_root")
 
         real_dir = self.root / "real_dest_target"
         real_dir.mkdir()
         linked_dest = self.root / "linked_dest"
-        linked_dest.symlink_to(real_dir)
+        self._symlink(linked_dest, real_dir, target_is_directory=True)
         with self.assertRaisesRegex(sp.SourcePackError, "Symbolic links"):
             self.build(["docs/design.md"], dest=linked_dest)
 

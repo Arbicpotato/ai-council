@@ -5,6 +5,7 @@ These tests do not import the council, start Amp, read credentials or call model
 
 import copy
 import json
+import os
 import stat
 import tempfile
 import unittest
@@ -394,7 +395,12 @@ class ConfigurationTests(unittest.TestCase):
         real_file = self.directory / "real.txt"
         real_file.write_text("Synthetic task.", encoding="utf-8")
         linked_file = self.directory / "link.txt"
-        linked_file.symlink_to(real_file)
+        try:
+            linked_file.symlink_to(real_file)
+        except OSError as exc:
+            if os.name == "nt":
+                self.skipTest(f"OS symlink creation is unavailable on this Windows host: {exc}")
+            raise
         with self.assertRaisesRegex(ConfigurationError, "symbolic links or reparse points"):
             resolve_configuration(prompt_file=linked_file)
 
@@ -402,7 +408,12 @@ class ConfigurationTests(unittest.TestCase):
         real_dir.mkdir()
         (real_dir / "task.txt").write_text("Synthetic task.", encoding="utf-8")
         linked_dir = self.directory / "linked_dir"
-        linked_dir.symlink_to(real_dir)
+        try:
+            linked_dir.symlink_to(real_dir, target_is_directory=True)
+        except OSError as exc:
+            if os.name == "nt":
+                self.skipTest(f"OS symlink creation is unavailable on this Windows host: {exc}")
+            raise
         with self.assertRaisesRegex(ConfigurationError, "symbolic links or reparse points"):
             resolve_configuration(prompt_file=linked_dir / "task.txt")
 
