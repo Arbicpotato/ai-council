@@ -1,6 +1,6 @@
 # AI Council
 
-**Bounded, read-only multi-model engineering council with blind rotated peer critique, Devil's Advocate review, and SHA-256 line-level citation grounding.**
+**Bounded, read-only multi-model council to stress-test decisions, propositions, and code with blind rotated peer critique, Devil's Advocate review, and SHA-256 citation grounding.**
 
 [![PyPI](https://img.shields.io/pypi/v/ai-council-cli.svg)](https://pypi.org/project/ai-council-cli/)
 [![CI](https://github.com/arora-raghav/ai-council/actions/workflows/ci.yml/badge.svg)](https://github.com/arora-raghav/ai-council/actions/workflows/ci.yml)
@@ -8,7 +8,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-green.svg)](LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://docs.astral.sh/ruff/)
 
-AI Council sends one engineering question and an immutable snapshot of selected files to three independent specialist models (**Analyst**, **Critic**, **Practical**) and a **Coordinator**, runs blind rotated peer critique where reviewers must identify a weakness even when agreeing, stress-tests the draft with a **Devil's Advocate**, and outputs a zero-JS static HTML decision log plus Markdown report. Reviewers never edit files, run commands, or browse the web.
+Single LLMs often agree with whichever way you frame a question. AI Council sends any proposition, tradeoff, or code snapshot to three independent specialist models (**Analyst**, **Critic**, **Practical**) and a **Coordinator**, runs blind rotated peer critique where reviewers must name a weakness even when agreeing, stress-tests the draft with a **Devil's Advocate**, and outputs a zero-JS static HTML decision log plus Markdown report. Reviewers never edit files, run commands, or browse the web.
 
 <p align="center">
   <img src="docs/assets/terminal-demo.gif" alt="AI Council CLI demo running uvx ai-council-cli with blind rotated peer critique, Devil's Advocate objection, and SHA-256 citation grounding" width="840" />
@@ -40,9 +40,16 @@ export GEMINI_API_KEY="..."
 export OPENROUTER_API_KEY="sk-or-..."
 ```
 
-**3. Run a grounded review and open the static HTML report:**
+**3. Run a proposition check or grounded file review, and open the static HTML report:**
 
 ```bash
+# Test any "this vs that" proposition or tradeoff (no repo/files required):
+ai-council \
+  --prompt "Should we split our modular monolith into microservices now or wait 12 months?" \
+  --reasoning medium \
+  --view
+
+# Or attach immutable files/notes for SHA-256 line-level citation grounding:
 ai-council \
   --prompt "Review this API handler for race conditions and retry safety." \
   --repo . \
